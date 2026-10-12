@@ -34,7 +34,7 @@ export const api = {
   projects: () => request<ProjectSummary[]>("/api/projects"),
   project: (id: string) => request<ProjectView>(`/api/projects/${id}`),
   sceneCode: (id: string, sceneId: string) => request<string>(`/api/projects/${id}/scenes/${sceneId}/code`),
-  create: (body: { request: string; audience: string; max_scenes: number; budget_usd: number; theme_id: string }) =>
+  create: (body: { request: string; audience: string; budget_usd: number; theme_id: string }) =>
     post<ProjectView>("/api/projects", body),
   saveStoryboard: (id: string, board: Storyboard) =>
     request<ProjectView>(`/api/projects/${id}/storyboard`, { method: "PUT", body: JSON.stringify(board) }),

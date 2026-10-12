@@ -1,10 +1,21 @@
 """Pipeline evaluation over a fixed prompt set.
 
-Reports, per prompt and overall: scenes that rendered cleanly on the first
-try, scenes the Fixer repaired, failures, Fixer turns/edits, cost and time.
+Reports, per prompt and overall: scenes chosen by the Director, scenes that
+rendered cleanly on the first try, scenes the Fixer repaired, failures, Fixer
+turns/edits, layout problems repaired for free by the solver, math errors
+caught, rules learned and reused, cost and time.
 
     uv run python scripts/eval.py --limit 3 --budget-per-video 0.40 --total-budget 2
     uv run python scripts/eval.py --demo --limit 2        # exercises the script, no API calls
+
+Ablations (each switches one deterministic guardrail off):
+
+    uv run python scripts/eval.py --no-solver     # layout problems go straight to the Fixer
+    uv run python scripts/eval.py --no-math       # no math verification
+    uv run python scripts/eval.py --no-rules      # no fix-to-rule learning
+
+Learning curve: pass the same ``--rules-dir`` to consecutive runs so rules learned
+in one run are reused in the next (default: a fresh store per run).
 
 Uses real API credits unless --demo. ``--total-budget`` stops the run once
 reached (each video is also capped by --budget-per-video).
@@ -61,10 +72,19 @@ def evaluate(prompt: str, budget: float, out_dir: Path) -> dict:
             raise
     scenes = list(project.state.scenes.values())
     summary = Budget(budget, project.usage_path).summary()
+    board = project.load_storyboard()
     return {
         "prompt": prompt,
         "project": project.id,
         "scenes": len(scenes),
+        "scene_rationale": board.scene_rationale if board else "",
+        "layout_found": sum(s.layout.get("found", 0) for s in scenes),
+        "layout_fixed_by_solver": sum(s.layout.get("fixed", 0) for s in scenes),
+        "math_checked": sum(s.math.get("checked", 0) for s in scenes),
+        "math_errors_open": sum(s.math.get("errors", 0) for s in scenes),
+        "learned_autofixes": sum(sum("(learned rule)" in a for a in s.autofixes) for s in scenes),
+        "cues": sum(s.sync.get("cues", 0) for s in scenes),
+        "late_cues": sum(s.sync.get("late", 0) for s in scenes),
         "first_try": sum(s.status == "passed" and s.fixer_turns == 0 for s in scenes),
         "fixed": sum(s.status in ("passed", "passed_with_warnings") and s.fixer_turns > 0 for s in scenes),
         "warnings": sum(s.status == "passed_with_warnings" for s in scenes),
@@ -85,14 +105,22 @@ def main() -> int:
     p.add_argument("--limit", type=int, default=len(PROMPTS))
     p.add_argument("--budget-per-video", type=float, default=0.40)
     p.add_argument("--total-budget", type=float, default=3.0)
-    p.add_argument("--scenes", type=int, default=2)
+    p.add_argument("--max-scenes", type=int, default=None, help="hard cap (default: the Director decides)")
     p.add_argument("--demo", action="store_true")
+    p.add_argument("--tts", default="silent", choices=["silent", "gtts", "deepgram"])
+    p.add_argument("--no-solver", action="store_true")
+    p.add_argument("--no-math", action="store_true")
+    p.add_argument("--no-rules", action="store_true")
+    p.add_argument("--rules-dir", type=Path, default=None)
     p.add_argument("--out", type=Path, default=None)
     args = p.parse_args()
 
     data_dir = config.settings.data_dir / "eval" / time.strftime("%Y%m%d-%H%M%S")
-    config.settings = dataclasses.replace(config.settings, data_dir=data_dir, max_scenes=args.scenes,
-                                          tts="silent", demo_mode=args.demo or config.settings.demo_mode)
+    config.settings = dataclasses.replace(
+        config.settings, data_dir=data_dir, max_scenes=args.max_scenes or config.settings.max_scenes,
+        tts=args.tts, demo_mode=args.demo or config.settings.demo_mode,
+        layout_solver=not args.no_solver, math_verify=not args.no_math, learn_rules=not args.no_rules,
+        rules_dir=args.rules_dir or data_dir / "learned")
     results, total = [], 0.0
     for prompt in PROMPTS[: args.limit]:
         if total + args.budget_per_video > args.total_budget:
@@ -117,6 +145,15 @@ def main() -> int:
             "first_try_rate": round(sum(r["first_try"] for r in results) / max(scenes, 1), 3),
             "success_rate": round(sum(r["first_try"] + r["fixed"] for r in results) / max(scenes, 1), 3),
             "mean_fixer_turns_per_scene": round(sum(r["fixer_turns"] for r in results) / max(scenes, 1), 2),
+            "mean_scenes_per_video": round(scenes / len(results), 2),
+            "layout_problems_found": sum(r["layout_found"] for r in results),
+            "layout_fixed_by_solver": sum(r["layout_fixed_by_solver"] for r in results),
+            "math_statements_checked": sum(r["math_checked"] for r in results),
+            "math_errors_left": sum(r["math_errors_open"] for r in results),
+            "learned_autofixes": sum(r["learned_autofixes"] for r in results),
+            "rules_known": len(json.loads((config.settings.rule_store_dir() / "rules.json").read_text()))
+            if (config.settings.rule_store_dir() / "rules.json").exists() else 0,
+            "guardrails": {"solver": not args.no_solver, "math": not args.no_math, "rules": not args.no_rules},
             "total_cost_usd": round(total, 4),
             "mean_cost_per_video_usd": round(total / len(results), 4),
             "results": results,
@@ -126,7 +163,11 @@ def main() -> int:
         out.write_text(json.dumps(report, indent=1))
         print(f"\nvideos ok {report['videos_ok']}/{report['videos']}, scene success {report['success_rate']:.0%} "
               f"(first try {report['first_try_rate']:.0%}), fixer turns/scene {report['mean_fixer_turns_per_scene']}, "
-              f"cost ${report['total_cost_usd']:.3f} (${report['mean_cost_per_video_usd']:.3f}/video)\nreport: {out}")
+              f"cost ${report['total_cost_usd']:.3f} (${report['mean_cost_per_video_usd']:.3f}/video)\n"
+              f"scenes/video {report['mean_scenes_per_video']}, layout problems {report['layout_problems_found']} "
+              f"({report['layout_fixed_by_solver']} fixed free by the solver), math statements checked "
+              f"{report['math_statements_checked']} ({report['math_errors_left']} errors left), "
+              f"learned-rule autofixes {report['learned_autofixes']}\nreport: {out}")
     return 0
 
 

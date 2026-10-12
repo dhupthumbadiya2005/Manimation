@@ -24,7 +24,10 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 WORKDIR /app/backend
 COPY backend/pyproject.toml backend/uv.lock ./
-RUN uv sync --frozen --no-dev
+# ALIGN=1 adds faster-whisper for word-exact narration sync (~150 MB more, model downloaded on first use);
+# without it narration is aligned from the audio signal (energy), which needs nothing extra.
+ARG ALIGN=0
+RUN uv sync --frozen --no-dev $( [ "$ALIGN" = "1" ] && echo "--extra align" )
 COPY backend/ ./
 COPY --from=ui /ui/dist /app/frontend/dist
 

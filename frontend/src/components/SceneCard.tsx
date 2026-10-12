@@ -45,6 +45,18 @@ export default function SceneCard(props: {
       <div className="scene-meta small muted">
         {fixNote && <span>{fixNote}</span>}
         {scene.autofixes.length > 0 && <span>{scene.autofixes.length} free auto-fix(es)</span>}
+        {!!scene.layout?.fixed && <span>{scene.layout.fixed} layout problem(s) fixed by the solver</span>}
+        {!!scene.math?.checked && (
+          <span>
+            math: {scene.math.checked} checked
+            {scene.math.errors ? `, ${scene.math.errors} error(s)` : ", all correct"}
+          </span>
+        )}
+        {!!scene.sync?.cues && (
+          <span>
+            {scene.sync.cues} word cue(s) synced ({scene.sync.timing}){scene.sync.late ? `, ${scene.sync.late} late` : ""}
+          </span>
+        )}
       </div>
       {(scene.status === "failed" || scene.status === "passed_with_warnings") && scene.last_feedback && (
         <pre className="feedback">{scene.last_feedback}</pre>

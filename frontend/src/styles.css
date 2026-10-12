@@ -164,6 +164,12 @@ textarea:focus, input:focus, select:focus { outline: 2px solid color-mix(in srgb
 .scene-plan { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
 .scene-title { font-family: var(--serif); font-size: 1.15rem; background: transparent; border-color: transparent; padding-left: 0; }
 .scene-title:hover { border-color: var(--line); }
+.scene-plan-head { display: flex; gap: 8px; align-items: center; }
+.scene-plan-head .scene-title { flex: 1; }
+.secondary-btn.small { padding: 4px 10px; font-size: 0.8rem; }
+.cues { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.chip.static { cursor: default; }
+.chip.static:hover { color: var(--muted); border-color: var(--line); }
 .beats { padding-left: 20px; margin: 8px 0 0; }
 .beat { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
 .beat label { display: flex; flex-direction: column; gap: 4px; }

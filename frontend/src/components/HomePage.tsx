@@ -25,7 +25,6 @@ export default function HomePage() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [prompt, setPrompt] = useState("");
   const [audience, setAudience] = useState(AUDIENCES[0]);
-  const [scenes, setScenes] = useState(3);
   const [budget, setBudget] = useState(0.75);
   const [themeId, setThemeId] = useState("3b1b");
   const [busy, setBusy] = useState(false);
@@ -41,7 +40,7 @@ export default function HomePage() {
     setBusy(true);
     setError(null);
     try {
-      const view = await api.create({ request: prompt.trim(), audience, max_scenes: scenes, budget_usd: budget, theme_id: themeId });
+      const view = await api.create({ request: prompt.trim(), audience, budget_usd: budget, theme_id: themeId });
       location.hash = `#/p/${view.id}`;
     } catch (err) {
       setError((err as Error).message);
@@ -85,14 +84,6 @@ export default function HomePage() {
               </select>
             </label>
             <label className="field">
-              <span>Scenes</span>
-              <select value={scenes} onChange={(e) => setScenes(Number(e.target.value))}>
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
               <span>Budget (USD)</span>
               <input type="number" min={0.05} max={20} step={0.05} value={budget} onChange={(e) => setBudget(Number(e.target.value))} />
             </label>
@@ -107,7 +98,10 @@ export default function HomePage() {
           <button className="primary-btn" disabled={busy || prompt.trim().length < 5}>
             {busy ? "Starting…" : "Plan storyboard"}
           </button>
-          <p className="hint">The budget is a hard cap: generation stops before spending more, and you can resume later.</p>
+          <p className="hint">
+            The Director decides how many scenes the topic needs (a scene is one step of the explanation with its own
+            picture). The budget is a hard cap: generation stops before spending more, and you can resume later.
+          </p>
         </form>
       </section>
 

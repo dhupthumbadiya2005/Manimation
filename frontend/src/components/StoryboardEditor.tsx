@@ -39,7 +39,18 @@ export default function StoryboardEditor(props: {
       <div className="storyboard-head">
         <div>
           <h2>Storyboard</h2>
-          <p className="muted">Review and edit before any code is written. Each beat becomes one narrated step.</p>
+          <p className="muted">
+            Review and edit before any code is written. A scene is one step with its own picture; each beat is one
+            narrated sentence or two.
+          </p>
+          {draft.scene_rationale && (
+            <p className="small">
+              <b>
+                {draft.scenes.length} scene{draft.scenes.length === 1 ? "" : "s"}:
+              </b>{" "}
+              {draft.scene_rationale}
+            </p>
+          )}
         </div>
         <div className="symbols">
           {draft.symbol_colors.map((s) => (
@@ -52,11 +63,23 @@ export default function StoryboardEditor(props: {
 
       {draft.scenes.map((scene, si) => (
         <article key={scene.id} className="scene-plan">
-          <input
-            className="scene-title"
-            value={scene.title}
-            onChange={(e) => update((b) => void (b.scenes[si].title = e.target.value))}
-          />
+          <div className="scene-plan-head">
+            <input
+              className="scene-title"
+              value={scene.title}
+              onChange={(e) => update((b) => void (b.scenes[si].title = e.target.value))}
+            />
+            {draft.scenes.length > 1 && (
+              <button
+                type="button"
+                className="secondary-btn small"
+                title="Drop this scene from the video"
+                onClick={() => update((b) => void b.scenes.splice(si, 1))}
+              >
+                Remove scene
+              </button>
+            )}
+          </div>
           <p className="muted small">{scene.goal}</p>
           <ol className="beats">
             {scene.beats.map((beat, bi) => (
@@ -77,6 +100,15 @@ export default function StoryboardEditor(props: {
                     onChange={(e) => update((b) => void (b.scenes[si].beats[bi].visual = e.target.value))}
                   />
                 </label>
+                {!!beat.cues?.length && (
+                  <div className="cues" title="Animations that start exactly when these words are spoken">
+                    {beat.cues.map((c, ci) => (
+                      <span key={ci} className="chip static">
+                        “{c.phrase}” → {c.action}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </li>
             ))}
           </ol>

@@ -14,10 +14,16 @@ export interface PlannedObject {
   color_role: Role;
 }
 
+export interface Cue {
+  phrase: string;
+  action: string;
+}
+
 export interface Beat {
   narration: string;
   visual: string;
   objects: PlannedObject[];
+  cues?: Cue[];
 }
 
 export interface ScenePlan {
@@ -31,6 +37,7 @@ export interface ScenePlan {
 export interface Storyboard {
   title: string;
   summary: string;
+  scene_rationale?: string;
   symbol_colors: { symbol: string; role: Role }[];
   scenes: ScenePlan[];
 }
@@ -45,6 +52,9 @@ export interface SceneView {
   last_feedback: string;
   preview_url: string | null;
   has_code: boolean;
+  layout?: { found?: number; fixed?: number; runs?: number };
+  math?: { checked?: number; errors?: number; warnings?: number; unverified?: number };
+  sync?: { cues?: number; late?: number; timing?: string; dead_air_s?: number };
 }
 
 export interface ProjectView {
