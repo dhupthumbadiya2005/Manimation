@@ -2,7 +2,8 @@
 
 - syntax, required class shape, import allow-list, dangerous builtins
 - unknown names (hallucinated Manim classes) with "did you mean" suggestions
-- free auto-fixes for well-known ManimGL -> Manim CE renames
+- free auto-fixes for well-known ManimGL -> Manim CE renames, plus the rules
+  learned from earlier Fixer repairs (``rules.py``)
 
 This is a guard rail, not a sandbox: renders also run in a separate process
 with a timeout and a scratch working directory.
@@ -108,13 +109,17 @@ def _apply_renames(code: str, tree: ast.AST) -> tuple[str, list[str]]:
     return "".join(lines), sorted(fixes)
 
 
-def validate(code: str, class_name: str) -> ValidationResult:
+def validate(code: str, class_name: str, rules: list | None = None) -> ValidationResult:
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
         return ValidationResult(code, [Issue(e.lineno, f"SyntaxError: {e.msg}")])
 
     code, autofixes = _apply_renames(code, tree)
+    if rules:
+        from .rules import apply_rules
+        code, learned = apply_rules(code, rules)
+        autofixes += learned
     if autofixes:
         tree = ast.parse(code)
     result = ValidationResult(code, autofixes=autofixes)

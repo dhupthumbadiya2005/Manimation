@@ -15,7 +15,7 @@ after ``max_turns`` calls.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.llm.client import LLM
@@ -49,6 +49,7 @@ class FixOutcome:
     edits: int
     feedback: str
     summary: str = ""
+    pairs: list[tuple[str, str]] = field(default_factory=list)
 
 
 def numbered(text: str, start: int = 1) -> str:
@@ -61,6 +62,7 @@ class SceneEditor:
     def __init__(self, path: Path):
         self.path = path
         self.edits = 0
+        self.pairs: list[tuple[str, str]] = []   # (old_str, new_str) of every str_replace
 
     def _check_path(self, raw: str | None) -> str | None:
         if not raw:
@@ -106,6 +108,7 @@ class SceneEditor:
             text = text.replace(old, new, 1)
             self.path.write_text(text)
             self.edits += 1
+            self.pairs.append((old, new))
             last_line = first_line + new.count("\n")
             return "Edited. Region now:\n" + self._snippet(text, first_line, last_line), False
 
@@ -171,7 +174,7 @@ def fix_scene(llm: LLM, path: Path, class_name: str, check: Callable[[], Check],
                 run_check()
             if last.clean and (editor.edits or not require_edits):
                 text = "".join(b.text for b in response.content if b.type == "text").strip()
-                return FixOutcome(True, True, turn, editor.edits, last.feedback, text)
+                return FixOutcome(True, True, turn, editor.edits, last.feedback, text, editor.pairs)
             messages.append({"role": "user", "content":
                              "Not fixed yet. Latest report:\n" + last.feedback + "\nKeep editing, then call render_scene."})
             continue
@@ -189,9 +192,9 @@ def fix_scene(llm: LLM, path: Path, class_name: str, check: Callable[[], Check],
             results.append({"type": "tool_result", "tool_use_id": tu.id, "content": content,
                             "is_error": is_error})
         if last.clean and edits_at_last_check == editor.edits and (editor.edits or not require_edits):
-            return FixOutcome(True, True, turn, editor.edits, last.feedback, "fixed")
+            return FixOutcome(True, True, turn, editor.edits, last.feedback, "fixed", editor.pairs)
         messages.append({"role": "user", "content": results})
 
     if editor.edits != edits_at_last_check:
         run_check()
-    return FixOutcome(last.clean, last.rendered, max_turns, editor.edits, last.feedback)
+    return FixOutcome(last.clean, last.rendered, max_turns, editor.edits, last.feedback, "", editor.pairs)
