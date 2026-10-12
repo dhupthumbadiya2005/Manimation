@@ -14,7 +14,8 @@ Quality = Literal["low", "medium", "high"]
 class CreateProject(BaseModel):
     request: str = Field(min_length=5, max_length=2000)
     audience: str = "curious high-school and university students"
-    max_scenes: int = Field(default=3, ge=1, le=6)
+    # Optional hard cap; by default the Director decides how many scenes the topic needs.
+    max_scenes: int | None = Field(default=None, ge=1, le=6)
     budget_usd: float = Field(default=0.75, gt=0, le=20)
     theme_id: str = "3b1b"
 
@@ -43,6 +44,9 @@ class SceneView(BaseModel):
     last_feedback: str
     preview_url: str | None
     has_code: bool
+    layout: dict = {}     # layout solver: problems found / fixed without an LLM
+    math: dict = {}       # math verifier summary
+    sync: dict = {}       # narration sync summary (final render)
 
 
 class BudgetView(BaseModel):

@@ -60,11 +60,27 @@ class Settings:
     # Narration for final renders: deepgram | gtts | silent. Defaults to Deepgram when a key is set.
     tts: str = os.environ.get("MANIMATION_TTS") or ("deepgram" if os.environ.get("DEEPGRAM_API_KEY") else "gtts")
     tts_voice: str = os.environ.get("MANIMATION_TTS_VOICE", "flux-priya-en")
-    max_scenes: int = int(os.environ.get("MANIMATION_MAX_SCENES", "3"))
+    # Hard cap only: the Director picks the scene count for each topic (see director.py).
+    max_scenes: int = int(os.environ.get("MANIMATION_MAX_SCENES", "4"))
     fixer_max_turns: int = int(os.environ.get("MANIMATION_FIXER_MAX_TURNS", "8"))
     render_timeout_s: int = int(os.environ.get("MANIMATION_RENDER_TIMEOUT", "240"))
+    # Deterministic guardrails (each can be switched off for ablation studies):
+    # layout solver repairs overlaps / off-screen objects before the Fixer is called,
+    layout_solver: bool = os.environ.get("MANIMATION_LAYOUT_SOLVER", "1").lower() in ("1", "true", "yes")
+    # the math verifier checks equations and derivation steps shown on screen,
+    math_verify: bool = os.environ.get("MANIMATION_MATH_VERIFY", "1").lower() in ("1", "true", "yes")
+    # successful Fixer edits are generalized into free validator rules.
+    learn_rules: bool = os.environ.get("MANIMATION_LEARN_RULES", "1").lower() in ("1", "true", "yes")
+    rule_min_support: int = int(os.environ.get("MANIMATION_RULE_MIN_SUPPORT", "2"))
+    # Where learned rules live; shared by every project (default <data_dir>/learned).
+    rules_dir: Path | None = field(default_factory=lambda: Path(p) if (p := os.environ.get("MANIMATION_RULES_DIR")) else None)
+    # Word timings for narration sync: auto (whisper if installed, else energy) | whisper | energy | estimate
+    align: str = os.environ.get("MANIMATION_ALIGN", "auto")
     # Demo mode: agents answer from the cookbook instead of Claude. No API calls, no cost.
     demo_mode: bool = os.environ.get("MANIMATION_DEMO", "0").lower() in ("1", "true", "yes")
+
+    def rule_store_dir(self) -> Path:
+        return self.rules_dir or self.data_dir / "learned"
 
     def agent(self, name: str) -> AgentConfig:
         return PROFILES[self.profile][name]

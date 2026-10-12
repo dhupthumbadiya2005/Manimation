@@ -1,5 +1,5 @@
 """
-techniques: physics_simulation, parametric_motion, value_tracker, traced_path, velocity_vector, axes
+techniques: physics_simulation, parametric_motion, value_tracker, traced_path, velocity_vector, axes, word_cue
 domain: physics, kinematics
 summary: Projectile launched at an angle; ball, trail and live velocity vector driven by a time tracker.
 """
@@ -41,7 +41,8 @@ class ProjectileMotion(ThemedVoiceoverScene):
         velocity = always_redraw(velocity_arrow)
 
         with self.voiceover(text="A ball is launched at fifty degrees. Horizontally it moves steadily; vertically, gravity pulls it back.") as tracker:
-            self.play(Write(equations), Create(axes_group))
+            self.play(Write(equations), Create(axes_group), run_time=1)
+            self.wait_until_word("launched")
             self.play(FadeIn(ball), FadeIn(velocity))
         self.add(trail)
         with self.voiceover(text="Notice the velocity vector tilting down as gravity acts.") as tracker:

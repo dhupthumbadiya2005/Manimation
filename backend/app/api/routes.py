@@ -13,7 +13,7 @@ from fastapi.responses import PlainTextResponse
 
 from app import config
 from app.llm.budget import Budget
-from app.pipeline import orchestrator
+from app.pipeline import director, orchestrator
 from app.pipeline.project import Project
 from app.schemas.api import (
     BudgetView, CreateProject, GenerateRequest, ProjectSummary, ProjectView, ResumeRequest,
@@ -73,6 +73,7 @@ def _view(project: Project, runner: JobRunner) -> ProjectView:
             id=scene.id, title=scene.title, status=s.status, fixer_turns=s.fixer_turns,
             fixer_edits=s.fixer_edits, autofixes=s.autofixes, last_feedback=s.last_feedback,
             preview_url=media_url(s.preview_video), has_code=project.scene_file(scene.id).exists(),
+            layout=s.layout, math=s.math, sync=s.sync,
         ))
     return ProjectView(
         id=project.id, request=state.request, audience=state.audience, theme_id=state.theme_id,
@@ -163,6 +164,8 @@ def update_storyboard(project_id: str, board: Storyboard, request: Request):
         raise HTTPException(409, "project is busy")
     if any(project.scene_file(s.id).exists() for s in (project.load_storyboard() or board).scenes):
         raise HTTPException(409, "scenes are already coded; request changes per scene instead")
+    # Edited narration may no longer contain a cue's words; such cues cannot be timed.
+    director.drop_unmatched_cues(board)
     project.save_storyboard(board.normalized())
     return _view(project, runner)
 

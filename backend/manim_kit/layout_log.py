@@ -1,9 +1,15 @@
 """Layout instrumentation. After every ``play()`` the themed scene records the
 bounding box of each on-screen mobject; ``analyze`` turns those snapshots into
 concrete violations (off-screen, overlapping text, unreadably small text) for
-the Visual Critic and the Debugger.
+the layout solver and the Fixer.
 
-``analyze`` is pure Python; only ``snapshot_scene`` touches manim objects.
+Each top-level object carries its stable id (``_mk_id``, see ``base_scene``) so
+the layout solver can say which object to move. Text leaves also record their
+full TeX and numbers their value, for the math verifier. ``analyze_sync`` turns
+the narration timing log into sync violations.
+
+``analyze`` / ``analyze_sync`` are pure Python; only ``snapshot_scene`` touches
+manim objects.
 """
 
 from __future__ import annotations
@@ -23,6 +29,13 @@ BACKGROUND_CLASSES = {"NumberPlane", "ComplexPlane", "PolarPlane"}
 OFF_FRAME_TOL = 0.05
 OVERLAP_RATIO = 0.2       # intersection / smaller box area
 MIN_TEXT_HEIGHT = 0.15    # frame units; ~font_size 14
+TEX_CLASSES = {"MathTex", "Tex", "SingleStringMathTex"}
+NUMBER_CLASSES = {"DecimalNumber", "Integer", "Variable"}
+# Sync: a cue late by more than CUE_LATE_S is reported, by more than
+# CUE_LATE_HARD_S it goes to the Fixer. Dead air is only reported: letting a
+# visual play out in silence is often intended (3B1B does it too).
+CUE_LATE_S, CUE_LATE_HARD_S = 0.3, 1.0
+DEAD_AIR_S = 1.5
 
 
 def _box(mob) -> list[float] | None:
@@ -36,8 +49,11 @@ def _box(mob) -> list[float] | None:
 
 
 def _is_visible(mob) -> bool:
+    # Container mobjects (MathTex, VGroup) have opacity 0 themselves; their
+    # parts carry the paint, so look at every part that has points.
     try:
-        return mob.get_fill_opacity() > 0.01 or mob.get_stroke_opacity() > 0.01
+        return any(m.get_fill_opacity() > 0.01 or m.get_stroke_opacity() > 0.01
+                   for m in mob.family_members_with_points())
     except Exception:
         return True
 
@@ -52,6 +68,31 @@ def _label(mob) -> str:
 
 def _is_text(mob) -> bool:
     return type(mob).__name__ in TEXT_CLASSES
+
+
+def tex_of(mob) -> str | None:
+    """Full TeX source of a MathTex/Tex (None for anything else)."""
+    if mob is None or type(mob).__name__ not in TEX_CLASSES:
+        return None
+    val = getattr(mob, "tex_string", None)
+    return val if isinstance(val, str) and val.strip() else None
+
+
+def _value(mob) -> float | None:
+    if type(mob).__name__ not in NUMBER_CLASSES:
+        return None
+    try:
+        return float(mob.get_value())
+    except Exception:
+        return None
+
+
+def _is_dynamic(mob) -> bool:
+    """Objects redrawn by updaters cannot be moved once by the layout solver."""
+    try:
+        return any(m.updaters for m in mob.get_family())
+    except Exception:
+        return True
 
 
 def _text_leaves(mob, out: list) -> None:
@@ -69,15 +110,25 @@ def snapshot_scene(scene, index: int) -> dict[str, Any]:
         if box is None or not _is_visible(mob):
             continue
         is_background = any(type(m).__name__ in BACKGROUND_CLASSES for m in mob.get_family())
-        objects.append({"group": top_i, "kind": type(mob).__name__, "label": _label(mob),
-                        "box": box, "is_text": False, "is_background": is_background})
+        oid = getattr(mob, "_mk_id", None)
+        objects.append({"group": top_i, "id": oid, "kind": type(mob).__name__, "label": _label(mob),
+                        "box": box, "is_text": False, "is_background": is_background,
+                        "dynamic": _is_dynamic(mob)})
         leaves: list = []
         _text_leaves(mob, leaves)
         for leaf in leaves:
             lbox = _box(leaf)
             if lbox is not None and _is_visible(leaf):
-                objects.append({"group": top_i, "kind": type(leaf).__name__,
-                                "label": _label(leaf), "box": lbox, "is_text": True})
+                entry = {"group": top_i, "id": oid, "kind": type(leaf).__name__,
+                         "label": _label(leaf), "box": lbox, "is_text": True}
+                tex = tex_of(leaf)
+                if tex:
+                    entry["tex"] = tex
+                value = _value(leaf)
+                if value is not None:
+                    entry["value"] = value
+                    entry["decimals"] = int(getattr(leaf, "num_decimal_places", 0) or 0)
+                objects.append(entry)
     t = float(getattr(scene.renderer, "time", 0.0))
     return {"index": index, "t": round(t, 2), "objects": objects}
 
@@ -104,7 +155,7 @@ def analyze(snapshots: list[dict[str, Any]], frame_width: float = FRAME_WIDTH,
         if k in seen:
             seen[k]["count"] += 1
         else:
-            seen[k] = {"type": kind, "first_t": t, "count": 1, "detail": detail}
+            seen[k] = {"type": kind, "first_t": t, "count": 1, "detail": detail, "severity": "hard"}
 
     for snap in snapshots:
         t = snap["t"]
@@ -132,6 +183,40 @@ def analyze(snapshots: list[dict[str, Any]], frame_width: float = FRAME_WIDTH,
     return list(seen.values())
 
 
-def write_log(path: str | Path, snapshots: list[dict[str, Any]]) -> None:
+def analyze_sync(sync: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Sync violations from the narration log: a cue whose animation started
+    after its words were spoken, narration-free animation at the end of a beat
+    (dead air), and cues that name words the narration does not contain."""
+    if not sync:
+        return []
+    out = []
+    for cue in sync.get("cues", []):
+        if cue.get("error"):
+            out.append({"type": "cue_missing", "first_t": cue["natural_t"], "count": 1, "severity": "hard",
+                        "detail": f"wait_until_word({cue['phrase']!r}): {cue['error']}"})
+            continue
+        late = cue.get("actual_t", 0) - cue.get("target_t", 0)
+        if sync.get("sync_on", True) and late > CUE_LATE_S:
+            out.append({"type": "cue_late", "first_t": cue["target_t"], "count": 1,
+                        "severity": "hard" if late > CUE_LATE_HARD_S else "soft", "late_s": round(late, 2),
+                        "detail": f"the animation for '{cue['phrase']}' starts {late:.1f}s after those words "
+                                  f"are spoken: earlier animations in this beat run too long; shorten their "
+                                  f"run_time"})
+    for line in sync.get("lines", []):
+        if "end_t" not in line:
+            continue
+        gap = line["end_t"] - (line["start_t"] + line["speech_s"])
+        if gap > DEAD_AIR_S:
+            out.append({"type": "dead_air", "first_t": round(line["start_t"] + line["speech_s"], 2), "count": 1,
+                        "severity": "soft", "gap_s": round(gap, 2),
+                        "detail": f"beat {line['index'] + 1} keeps animating {gap:.1f}s after its narration "
+                                  f"ends (silence): shorten its run_times"})
+    return out
+
+
+def write_log(path: str | Path, snapshots: list[dict[str, Any]], *, derivations: list[dict] | None = None,
+              sync: dict | None = None, fixes_applied: list[int] | None = None) -> None:
     Path(path).write_text(json.dumps(
-        {"snapshots": snapshots, "violations": analyze(snapshots)}, indent=1))
+        {"snapshots": snapshots, "violations": analyze(snapshots) + analyze_sync(sync),
+         "derivations": derivations or [], "sync": sync or {}, "fixes_applied": fixes_applied or []},
+        indent=1))

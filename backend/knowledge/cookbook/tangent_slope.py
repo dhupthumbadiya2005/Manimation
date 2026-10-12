@@ -1,7 +1,7 @@
 """
-techniques: value_tracker, always_redraw, updater, decimal_number, derivative, tangent_line
+techniques: value_tracker, always_redraw, updater, decimal_number, derivative, tangent_line, word_cue
 domain: math
-summary: Slide a point along a curve with a ValueTracker; tangent line and live slope readout follow it.
+summary: Slide a point along a curve with a ValueTracker; tangent line and live slope readout follow it, each appearing on the word that names it.
 """
 from manim import *
 from manim_kit import *
@@ -32,9 +32,13 @@ class TangentSlope(ThemedVoiceoverScene):
         place_in_zone(readout, "RIGHT")
         slope_value.add_updater(lambda m: m.set_value(x.get_value()))
 
-        with self.voiceover(text="Watch the tangent line as the point slides along the curve.") as tracker:
-            self.play(Create(axes_group), Create(graph))
-            self.play(FadeIn(dot), Create(tangent), Write(readout))
+        with self.voiceover(text="Here is the curve. Watch the tangent line as the point slides along it.") as tracker:
+            self.play(Create(axes_group), Create(graph), run_time=1.5)
+            # Cue: the line appears on the words that name it.
+            self.wait_until_word("tangent line")
+            self.play(FadeIn(dot), Create(tangent), run_time=1)
 
-        with self.voiceover(text="The slope grows exactly as fast as x does. That is the derivative.") as tracker:
+        with self.voiceover(text="Its slope grows exactly as fast as x does. That is the derivative.") as tracker:
+            self.wait_until_word("slope")
+            self.play(Write(readout), run_time=0.8)
             self.play(x.animate.set_value(3), run_time=tracker.get_remaining_duration())

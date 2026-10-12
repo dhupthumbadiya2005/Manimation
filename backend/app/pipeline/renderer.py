@@ -1,5 +1,7 @@
 """Render one scene file in a separate process (timeout, scratch media dir) and
-collect the video path, a trimmed error, and layout violations."""
+collect the video path, a trimmed error, and the scene log: layout, sync and
+math violations. Violations are ``hard`` (sent to the Fixer) or ``soft``
+(reported and measured only)."""
 
 from __future__ import annotations
 
@@ -26,19 +28,25 @@ class RenderResult:
     video: Path | None = None
     error: str = ""
     violations: list[dict] = field(default_factory=list)
+    log: dict = field(default_factory=dict)        # the scene's layout.json
+    math: dict = field(default_factory=dict)       # math verifier summary
+
+    @property
+    def hard(self) -> list[dict]:
+        return [v for v in self.violations if v.get("severity", "hard") == "hard"]
 
     def feedback(self) -> str:
-        """Compact text for the Fixer: the error, else the layout problems."""
+        """Compact text for the Fixer: the error, else the problems found."""
         if not self.ok:
             return f"Render failed:\n{self.error}"
-        if self.violations:
-            lines = [f"- [{v['type']}] at t={v['first_t']}s: {v['detail']}" for v in self.violations]
-            return "Rendered, but the layout check found problems:\n" + "\n".join(lines)
-        return "OK: rendered with no errors and no layout problems."
+        if self.hard:
+            lines = [f"- [{v['type']}] at t={v['first_t']}s: {v['detail']}" for v in self.hard]
+            return "Rendered, but the checks found problems:\n" + "\n".join(lines)
+        return "OK: rendered with no errors, no layout, sync or math problems."
 
     @property
     def clean(self) -> bool:
-        return self.ok and not self.violations
+        return self.ok and not self.hard
 
 
 def _trim_error(text: str, scene_file: Path) -> str:
@@ -53,7 +61,8 @@ def _trim_error(text: str, scene_file: Path) -> str:
 def render_scene(scene_file: Path, class_name: str, out_dir: Path, *, quality: str = "low",
                  tts: str = "silent", voice: str | None = None, narration_bank: Path | None = None,
                  theme: str = "3b1b",
-                 symbol_colors_file: Path | None = None, timeout: int = 240) -> RenderResult:
+                 symbol_colors_file: Path | None = None, timeout: int = 240,
+                 verify_math: bool = True, align: str | None = None, sync: bool = True) -> RenderResult:
     out_dir.mkdir(parents=True, exist_ok=True)
     layout_path = out_dir / f"{scene_file.stem}.layout.json"
     layout_path.unlink(missing_ok=True)
@@ -67,6 +76,9 @@ def render_scene(scene_file: Path, class_name: str, out_dir: Path, *, quality: s
     }
     if voice:
         env["MANIMATION_TTS_VOICE"] = voice
+    if align:
+        env["MANIMATION_ALIGN"] = align
+    env["MANIMATION_SYNC"] = "on" if sync else "off"
     if narration_bank:
         env["MANIMATION_NARRATION_BANK"] = str(narration_bank)
     else:
@@ -93,8 +105,15 @@ def render_scene(scene_file: Path, class_name: str, out_dir: Path, *, quality: s
 
     videos = [p for p in media.rglob(f"{class_name}.mp4") if "partial_movie_files" not in p.parts]
     video = max(videos, key=lambda p: p.stat().st_mtime) if videos else None
-    violations = json.loads(layout_path.read_text())["violations"] if layout_path.exists() else []
+    log = json.loads(layout_path.read_text()) if layout_path.exists() else {}
+    violations = list(log.get("violations", []))
     if video is None:
         return RenderResult(False, seconds, error="Render finished but produced no video "
                                                   "(did construct() play any animation?).")
-    return RenderResult(True, seconds, video=video, violations=violations)
+    math = {}
+    if verify_math and log:
+        from .math_verify import verify_log
+        report = verify_log(log)
+        violations += report.errors
+        math = report.summary()
+    return RenderResult(True, seconds, video=video, violations=violations, log=log, math=math)

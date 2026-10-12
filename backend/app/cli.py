@@ -22,7 +22,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("request", nargs="?", help="what the video should explain")
     p.add_argument("--resume", type=Path, help="continue an existing project folder")
     p.add_argument("--budget", type=float, help=f"max USD for this video (default {config.settings.budget_usd})")
-    p.add_argument("--scenes", type=int, help=f"max scenes (default {config.settings.max_scenes})")
+    p.add_argument("--max-scenes", "--scenes", dest="scenes", type=int,
+                   help=f"hard cap on scenes (default: the Director decides, up to {config.settings.max_scenes})")
     p.add_argument("--profile", choices=sorted(config.PROFILES), help="economy (default) or quality")
     p.add_argument("--tts", choices=["deepgram", "gtts", "silent"], help="narration for the final render")
     p.add_argument("--voice", help="Deepgram Flux voice, e.g. flux-priya-en, flux-meena-en, flux-naveen-en")

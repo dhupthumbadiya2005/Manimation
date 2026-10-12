@@ -58,10 +58,14 @@ class DemoLLM:
         assert output_format is Storyboard, "demo mode only plans storyboards"
         self._note(agent)
         request = re.search(r"Request: (.*)", user).group(1)
-        max_scenes = int(re.search(r"Maximum scenes: (\d+)", user).group(1))
+        cap = int(re.search(r"at most (\d+) scene", user).group(1))
         ranked = sorted(knowledge.cookbook(), key=lambda s: (-_score(request, s), s.name))
+        # Like the real Director, pick the count from the topic: every cookbook
+        # scene that matches the request about as well as the best one.
+        best = _score(request, ranked[0])
+        chosen = [s for s in ranked if best and _score(request, s) * 2 >= best][:cap] or ranked[:1]
         scenes = []
-        for snippet in ranked[:max_scenes]:
+        for snippet in chosen:
             beats = [Beat(narration=n, visual=f"As in the tested '{snippet.name}' example.", objects=[])
                      for n in NARRATION.findall(snippet.code)]
             scenes.append(ScenePlan(id="", title=snippet.name.replace("_", " ").capitalize(),
@@ -69,6 +73,7 @@ class DemoLLM:
                                     techniques=sorted(snippet.techniques) + [DEMO_TAG + snippet.name],
                                     beats=beats))
         return Storyboard(title=f"{request} (demo)", summary="Demo storyboard built from cookbook scenes.",
+                          scene_rationale=f"{len(scenes)} cookbook scene(s) match the request.",
                           symbol_colors=[SymbolColor(symbol="x", role="primary")], scenes=scenes)
 
     def message(self, agent: str, system: str, messages: list[dict], tools: list | None = None):

@@ -1,5 +1,5 @@
 """
-techniques: axes, plot_function, riemann_sum, integral, limit, rectangles_refine, caption_update
+techniques: axes, plot_function, riemann_sum, integral, limit, rectangles_refine, caption_update, word_cue
 domain: math, calculus
 summary: Approximate the area under a curve with rectangles that get thinner until they match the integral.
 """
@@ -22,6 +22,7 @@ class RiemannSums(ThemedVoiceoverScene):
         label = caption("4 rectangles")
         with self.voiceover(text="To find the area under this curve, start with a few rectangles.") as tracker:
             self.play(Write(title), Create(axes_group), Create(graph))
+            self.wait_until_word("rectangles")
             self.play(Create(bars), FadeIn(label))
 
         with self.voiceover(text="Make them thinner, and the leftover error shrinks. In the limit, the sum becomes the integral.") as tracker:

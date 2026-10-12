@@ -1,5 +1,5 @@
 """
-techniques: polygon, geometric_proof, labels_at_centers, equation_parts_coloring
+techniques: polygon, geometric_proof, labels_at_centers, equation_parts_coloring, word_cue
 domain: math
 summary: Right triangle with squares on each side; areas color-linked to the terms of a^2 + b^2 = c^2.
 """
@@ -36,7 +36,9 @@ class PythagoreanProof(ThemedVoiceoverScene):
         place_in_zone(equation, "RIGHT")
 
         with self.voiceover(text="Take a right triangle and build a square on each side.") as tracker:
-            self.play(Create(triangle))
+            self.wait_until_word("right triangle")
+            self.play(Create(triangle), run_time=1)
+            self.wait_until_word("square")
             self.play(*[DrawBorderThenFill(s) for s in (sq_a, sq_b, sq_c)])
 
         with self.voiceover(text="The two smaller areas always add up to the largest one.") as tracker:

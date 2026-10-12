@@ -30,6 +30,10 @@ class SceneState:
     autofixes: list[str] = field(default_factory=list)
     last_feedback: str = ""
     preview_video: str | None = None
+    # free deterministic guardrails, for the UI and the evaluation
+    layout: dict = field(default_factory=dict)   # solver runs, problems found / fixed without an LLM
+    math: dict = field(default_factory=dict)     # math verifier summary of the latest preview
+    sync: dict = field(default_factory=dict)     # narration sync summary of the final render
 
 
 @dataclass

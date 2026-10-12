@@ -23,6 +23,23 @@ class Scene01(ThemedVoiceoverScene):          # exact class name is given in the
   (or `tracker.get_remaining_duration()` after earlier plays in the same block).
 - Only the imports above are allowed. No file, network, os or subprocess access.
 
+## Word-level sync — start animations on the word that names them
+
+Each beat in the plan may list `cues`: a `phrase` copied from its narration and the `action` that starts on it.
+Call `self.wait_until_word(phrase)` right before the `self.play(...)` that performs that action:
+
+```python
+with self.voiceover(text="Now draw the tangent line at x equals one.") as tracker:
+    self.play(Create(curve), run_time=1)
+    self.wait_until_word("tangent line")      # waits until "tangent line" is spoken
+    self.play(Create(tangent), run_time=1)
+```
+
+- Use the phrase exactly as written in the narration (case and punctuation do not matter), in spoken order.
+- Keep the animations *before* a cue short enough to finish before its words are spoken; otherwise the cue
+  starts late (reported as `cue_late`). Do not stretch them with `run_time=tracker.duration` when cues follow.
+- The words are timed from the real narration audio in the final render, so this is exact, not an estimate.
+
 ## Theme — never hard-code colors
 
 `T` is the active theme. Color roles: `T.text`, `T.muted`, `T.primary` (blue), `T.secondary` (green),
