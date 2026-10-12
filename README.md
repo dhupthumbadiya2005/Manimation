@@ -83,19 +83,30 @@ Costs are the real Claude API spend recorded in each project's `usage.jsonl` (ec
 
 | Step | Who | What it does |
 |---|---|---|
-| 1. **Director** | Claude | Turns the prompt into a storyboard: scenes, beats, narration lines, on-screen description and a color for every symbol |
+| 1. **Director** | Claude | Turns the prompt into a storyboard: decides **how many scenes** the topic needs, writes beats, narration lines, on-screen description, a color for every symbol, and **word cues** (which animation starts on which spoken word) |
 | 2. **You review** | Human | Edit narration or visuals in the UI before any code is written |
 | 3. **Coder** | Claude | Writes one Manim file per scene against a small themed toolkit (`manim_kit`) and tested cookbook examples |
-| 4. **Validator** | Code (free) | AST checks, import allow-list, ManimGL→ManimCE auto-renames, LaTeX pre-compile, in milliseconds |
-| 5. **Renderer** | Code (free) | Fast preview render plus a layout check (off-screen objects, overlapping text) |
-| 6. **Fixer** | Claude | Repairs errors with small `str_replace` edits (never full rewrites) and re-renders until clean |
+| 4. **Validator** | Code (free) | AST checks, import allow-list, ManimGL→ManimCE auto-renames **plus rules learned from earlier repairs**, in milliseconds |
+| 5. **Renderer** | Code (free) | Fast preview render plus layout, sync and **math checks** (equations and derivation steps verified with SymPy) |
+| 5b. **Layout solver** | Code (free) | Repairs overlapping / off-screen objects with a small quadratic program, no LLM call |
+| 6. **Fixer** | Claude | Repairs what is left with small `str_replace` edits (never full rewrites) and re-renders until clean; repeated repairs become free rules |
 | 7. **Narration** | TTS | Records every line of the video in **one** Deepgram session so the voice stays consistent |
-| 8. **Assembler** | ffmpeg | Final narrated render of each scene, concatenated into one MP4 |
+| 8. **Assembler** | ffmpeg | Final narrated render of each scene, with animations started on their cue words (word timings from the real audio), concatenated into one MP4 |
+
+**What is a scene?** One self-contained step of the explanation with its own picture: a new scene starts only
+when the screen changes completely. Each scene is one Manim file, rendered, repaired and revisable on its own.
+A **beat** is one narrated sentence or two inside a scene. You do not choose the number of scenes: the
+Director picks it from the topic (most topics need 1-2) and explains why on the storyboard page; the only limit
+is a hard cap (`MANIMATION_MAX_SCENES`, lowered automatically when the budget is small). You can still remove a
+scene during storyboard review.
 
 Why it works reliably:
 
 - **Per-scene code**: one bug never kills the whole video, and a single scene can be revised on its own.
-- **Free checks first**: the validator, auto-fixes and layout checks run before any paid call.
+- **Verify, don't regenerate**: deterministic checkers and solvers do as much of the quality control as possible,
+  for free: the layout solver repairs overlaps, the math verifier catches wrong equations and steps, word-level
+  alignment syncs animations to narration, and repairs the Fixer keeps repeating become validator rules.
+  See [docs/RESEARCH.md](docs/RESEARCH.md) for the design and measurements.
 - **Grounded generation**: the Coder writes against a themed helper library and a cookbook of 18 scenes that the test suite actually renders, and the Fixer gets real Manim signatures and known-error hints.
 - **Hard budget**: every call is logged with its cost, the run stops *before* exceeding the cap, and it resumes from checkpoints without paying twice.
 
@@ -173,7 +184,9 @@ All settings live in [`.env.example`](.env.example). The important ones:
 | `MANIMATION_TTS_VOICE` | `flux-priya-en` | Any [Deepgram Flux voice](https://developers.deepgram.com/docs/flux-tts/voices), e.g. `flux-naveen-en` |
 | `MANIMATION_PROFILE` | `economy` | `economy` = Sonnet 5.5 for every agent; `quality` = Opus 5.5 for Director and Fixer |
 | `MANIMATION_BUDGET_USD` | `0.75` | Hard spending cap per video |
-| `MANIMATION_MAX_SCENES` | `3` | Upper limit on scenes per video |
+| `MANIMATION_MAX_SCENES` | `4` | Hard cap only; the Director chooses the scene count |
+| `MANIMATION_ALIGN` | `auto` | Word timing for sync: `whisper` (install with `uv sync --extra align`), `energy`, `estimate` |
+| `MANIMATION_LAYOUT_SOLVER` / `_MATH_VERIFY` / `_LEARN_RULES` | `1` | Free guardrails; set `0` only for ablations |
 | `MANIMATION_DEMO` | `0` | `1` = offline demo mode |
 
 **Narration.** Only the final render is narrated (previews are silent). All lines of a video are recorded in one Deepgram session, so tone stays consistent across beats and scenes. Measured pitch drift across lines dropped from ~19 Hz to ~6 Hz compared with separate requests. The recording is reused until a narration line changes.
@@ -184,11 +197,14 @@ All settings live in [`.env.example`](.env.example). The important ones:
 
 ```bash
 cd backend
-uv run python -m app.cli "Explain the Pythagorean theorem visually" --scenes 3 --budget 0.50
+uv run python -m app.cli "Explain the Pythagorean theorem visually" --budget 0.50
 uv run python -m app.cli "..." --tts deepgram --voice flux-naveen-en
 uv run python -m app.cli --resume ../data/projects/<id>          # continue after credits/budget ran out
 uv run python -m app.cli "Bubble sort" --demo --quality low      # no API calls
 uv run python scripts/eval.py --limit 5 --total-budget 2         # quality/cost evaluation
+uv run python scripts/eval.py --no-solver                        # ablation: one guardrail off (also --no-math, --no-rules)
+uv run python scripts/math_eval.py                               # math verifier fault-injection benchmark (free)
+uv run --extra align python scripts/sync_eval.py                 # audio/visual sync error per timing method (free, gTTS)
 ```
 
 ## Tests
@@ -205,7 +221,7 @@ backend/
   app/            FastAPI app, CLI, agents (pipeline/), Claude client + budget (llm/)
   manim_kit/      theme, layout zones, layout checks, base scene, helpers used by generated code
   knowledge/      tested cookbook scenes, toolkit reference, known-error hints
-  scripts/        cookbook renderer, evaluation
+  scripts/        cookbook renderer, evaluation (pipeline, math verifier, narration sync)
 frontend/         React + Vite UI
 docs/             architecture, presentation, showcase videos
 data/             projects (created at runtime, git-ignored)

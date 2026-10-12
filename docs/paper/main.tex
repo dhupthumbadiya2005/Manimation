@@ -1,0 +1,581 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{subcaption}
+
+% Red markers for everything that still has to be written, measured or decided.
+\newcommand{\TODO}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+\newcommand{\tbd}{\textcolor{red}{--}}
+\newcommand{\yes}{\ensuremath{\checkmark}}
+
+\begin{document}
+
+\title{Verify, Don't Regenerate: Deterministic Guardrails for Low-Cost, Synchronized and Mathematically Correct
+Agentic Math Animation}
+
+\author{\IEEEauthorblockN{Dhup Thumbadiya}
+\IEEEauthorblockA{\TODO{Department, Institution}\\
+\TODO{City, Country}\\
+\TODO{email}}
+\and
+\IEEEauthorblockN{\TODO{Supervisor name}}
+\IEEEauthorblockA{\TODO{Department, Institution}\\
+\TODO{City, Country}\\
+\TODO{email}}}
+
+\maketitle
+
+% =====================================================================================
+\begin{abstract}
+LLM agents can now turn a one-line prompt into a 3Blue1Brown-style math animation by writing code for the Manim
+engine. Current systems raise quality by adding model calls: planners, critics, vision-language reviewers and
+regeneration loops. These judges are expensive, and they are also unreliable. Published studies report weak or
+even negative agreement between model judges and human raters. We argue for the opposite design: \emph{verify,
+don't regenerate}. As much quality control as possible should move into deterministic components that cost
+nothing per run, give the same answer every time and also serve as measurement instruments. We present
+MANImation Studio, an edit-only multi-agent pipeline with four such guardrails. (i)~A quadratic-programming
+\emph{layout solver} repairs overlapping and off-screen objects without an LLM call. (ii)~\emph{Word-level
+audio-visual synchronization} starts each animation on the spoken word that names it, using timings taken from
+the real narration audio. We measure it with a new metric, the Audio-Visual Sync Error (AVSE). (iii)~A symbolic
+\emph{math verifier} checks the equations and derivation steps actually shown on screen. (iv)~\emph{Fix-to-rule
+learning} compiles repeated LLM repairs into free, safety-checked validator rules. On a fault-injection benchmark,
+the math verifier raises no false alarm on 58 checkable correct items and catches 98.8\% of checkable injected
+errors. Word-level cues reduce the mean sync error from 793\,ms to 137\,ms. \TODO{one sentence with the main
+end-to-end result once the experiments are run}
+\end{abstract}
+
+\begin{IEEEkeywords}
+LLM agents, educational video generation, Manim, code generation, verification, audio-visual synchronization
+\end{IEEEkeywords}
+
+% =====================================================================================
+\section{Introduction}
+
+Animated explanations in the style of the 3Blue1Brown channel help students build intuition for abstract ideas,
+but they are slow to make. Every scene is a hand-written program for the Manim animation engine~\cite{manimce}.
+Large language model (LLM) agents can now write these programs from a short prompt
+\cite{ku2025theoremexplainagent,chen2025code2video,yan2026lasev,joshi2026llm2manim,jiang2026manimagent}.
+Rendering from code rather than generating pixels keeps formulas exact and the result editable. It also brings
+failure modes of its own:
+\begin{itemize}
+  \item generated code calls APIs that do not exist or belong to another Manim version~\cite{oli2026manibench};
+  \item text and objects overlap or leave the frame. This is the main remaining defect reported for
+        TheoremExplainAgent~\cite{ku2025theoremexplainagent} and the target of SGA~\cite{lopez2026sga};
+  \item narration and animation drift apart, so a shape appears before or after the words that name it;
+  \item a video can render perfectly and still show a wrong equation.
+\end{itemize}
+
+Today these problems are handled by asking a model again. Code2Video renders each section and asks a
+vision-language model (VLM) to critique and refine the layout~\cite{chen2025code2video}. ManimAgent adds text
+and VLM reviewers and regenerates the whole scene class on each revision~\cite{jiang2026manimagent}. SGA
+computes geometric conflicts deterministically, but still sends them to the LLM to edit the
+code~\cite{lopez2026sga}. Every improvement adds model calls, cost and nondeterminism. The judges themselves are
+also weak. ManimAgent reports a Pearson correlation of $-0.17$ between its VLM score and human ratings, and
+TheoremExplainAgent reports $\rho=0.14$ between its automatic accuracy score and human
+judgment~\cite{jiang2026manimagent,ku2025theoremexplainagent}.
+
+Many of these judgments do not need a model at all. Whether two boxes overlap, at what moment a word is spoken,
+and whether two equations are equivalent can all be computed exactly from the program and its render log. This
+paper builds on that observation with the principle \emph{verify, don't regenerate}. Deterministic components
+find problems, repair what they can themselves, and report the rest. The LLM is called only for what remains,
+and only to make local edits.
+
+\textbf{Contributions.}
+\begin{enumerate}
+  \item An edit-only multi-agent pipeline (Director, Coder, Fixer) in which every check between agents is
+        deterministic, with a hard per-video budget and checkpointed resume (Sec.~\ref{sec:system}).
+  \item A \textbf{layout solver} that turns the render's layout log into a quadratic program over object
+        displacements and writes the minimal fix back into the scene file. To our knowledge, it is the first
+        system to repair Manim layouts without an LLM (Sec.~\ref{sec:layout}).
+  \item \textbf{Word-level audio-visual synchronization}. Storyboard \emph{cues} bind animations to spoken words,
+        and forced alignment of the real narration times them. We also propose \textbf{AVSE}, a metric for sync
+        quality (Sec.~\ref{sec:sync}).
+  \item A \textbf{math verifier} for on-screen content that checks numeric claims, calculus identities and
+        derivation steps, together with a fault-injection benchmark (Sec.~\ref{sec:math}).
+  \item \textbf{Fix-to-rule learning}, which compiles recurring LLM repairs into deterministic validator rules
+        after a safety check against the installed library (Sec.~\ref{sec:rules}).
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}{0.49\columnwidth}
+  \includegraphics[width=\linewidth]{figures/derivative.png}
+  \caption{``Why $\frac{d}{dx}x^2=2x$''}
+\end{subfigure}\hfill
+\begin{subfigure}{0.49\columnwidth}
+  \includegraphics[width=\linewidth]{figures/free-fall.png}
+  \caption{``Free fall''}
+\end{subfigure}
+\caption{Frames from narrated videos generated end to end from one-line prompts (US\$0.09 and US\$0.06 in API
+calls).}
+\label{fig:teaser}
+\end{figure}
+
+% =====================================================================================
+\section{Related Work}
+
+\textbf{Agentic educational video generation.}
+TheoremExplainAgent~\cite{ku2025theoremexplainagent} pairs a planner that writes scene plans and voiceover text
+with a coding agent that retries failed code up to five times. It introduces TheoremExplainBench (240 theorems)
+and reaches a 93.8\% success rate. The authors name layout problems (misaligned text, overlapping shapes) as the
+main limitation, and report API costs from US\$0.10 to US\$4.67 per video depending on the model.
+
+Code2Video~\cite{chen2025code2video} uses a Planner, a Coder and a VLM Critic. It places elements on a $6\times6$
+grid of \emph{visual anchors} and repairs code errors hierarchically (line, block, then whole section). It
+introduces the MMMC benchmark and the TeachQuiz knowledge-transfer metric. Its videos carry on-screen lecture
+text but no voice narration.
+
+LASEV~\cite{yan2026lasev} coordinates solution, illustration and narration agents through an orchestrator that
+applies LLM critique, rule-based checks and code execution. It assembles narration and visuals from templates at
+the level of logical steps, and reports less than US\$0.07 per two-minute video in production.
+
+LLM2Manim~\cite{joshi2026llm2manim} is a single-LLM, human-in-the-loop pipeline. Experts review the content
+before rendering, a symbol ledger keeps notation consistent, and only failing parts are regenerated. Narration
+cues are tied to visual events, and mismatches are corrected by adjusting timing. A study with 100 undergraduates
+found higher post-test scores than with slides.
+
+ManimAgent~\cite{jiang2026manimagent} adds a growing episodic memory of successes and pitfalls; PIVOT and
+PedaCo-Gen~\cite{ma2026pivot,baek2026pedacogen} focus on pedagogy and on educator control over intermediate
+blueprints; and Manimator~\cite{p2025manimator} turns research papers into animations.
+
+All of these systems improve quality mainly through more model reasoning. Our work adds deterministic
+verification and repair to the same kind of pipeline. Table~\ref{tab:features} summarizes the differences.
+
+\textbf{Manim code generation.}
+ManiBench~\cite{oli2026manibench} measures \emph{syntactic hallucinations}: valid Python that calls non-existent
+or deprecated Manim APIs, such as the ManimGL names \texttt{ShowCreation} and \texttt{CONFIG} dictionaries.
+ManiBench also measures version conflicts. ManimTrainer~\cite{silva2026manimtrainer} combines fine-tuning and
+reinforcement learning with renderer-in-the-loop self-correction for open models, reaching a 94\% render success
+rate. Our validator and learned rules target the hallucination class at inference time and need no training.
+
+\textbf{Layout verification.}
+SGA~\cite{lopez2026sga} partially executes the scene code to build a symbolic scene graph and detects
+bounding-box conflicts. It computes a separation vector for each conflict and asks the LLM for line-level edits,
+in one refinement round. It improves its MVQS layout score by 16.1\% and runs much faster than VLM critics. We
+also detect conflicts geometrically, but we \emph{solve} for all corrections at once, over every snapshot and
+under constraints that keep other objects apart. We then apply the result without an LLM. SGA explicitly leaves
+temporal synchronization and mathematical correctness out of scope. These are exactly the gaps our second and
+third guardrails address.
+
+\textbf{Learning from experience.}
+ManimAgent's memory stores LLM-written lessons and code excerpts. It retrieves them into the prompt for each new
+scene, which raises human-rated pass rates as the memory grows~\cite{jiang2026manimagent}. Each reuse still costs
+an LLM call and relies on the model to apply the lesson. Fix-to-rule learning instead turns a recurring repair
+into a code transformation, so reusing it is free and certain.
+
+\textbf{Audio-visual alignment in instruction.}
+Multimedia learning research recommends presenting words and the corresponding pictures at the same time
+(\emph{temporal contiguity})~\cite{mayer2009multimedia}. LLM2Manim rates narration-visual sync as absent or only
+partial in prior automatic systems~\cite{joshi2026llm2manim}. To our knowledge, no Manim-based system schedules
+animations from word timings in the actual audio, and none measures sync quality.
+
+\begin{table*}[t]
+\centering
+\caption{How prior systems and ours handle each quality aspect, as described in their papers. D: deterministic
+(no model call); L: LLM or VLM; H: human; --: not described or not applicable.}
+\label{tab:features}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+ & TheoremExplain- & Code2Video & LASEV & LLM2Manim & ManimAgent & SGA & \textbf{Ours} \\
+ & Agent~\cite{ku2025theoremexplainagent} & \cite{chen2025code2video} & \cite{yan2026lasev} &
+   \cite{joshi2026llm2manim} & \cite{jiang2026manimagent} & \cite{lopez2026sga} & \\
+\midrule
+Voice narration                  & \yes & --    & \yes & \yes & -- & -- & \yes \\
+Human review before code         & --   & --    & --   & H    & -- & -- & H \\
+Code repair scope                & retry & line$\rightarrow$section & critique loop & failing part & whole scene & line (layout) & \textbf{edits only} \\
+Layout problems detected by      & L    & L     & --   & H    & L  & D  & D \\
+Layout problems repaired by      & --   & L     & --   & H    & L  & L  & \textbf{D} \\
+Narration--animation timing      & --   & --    & step & cue  & -- & -- & \textbf{word (from audio)} \\
+Sync quality measured            & --   & --    & --   & --   & -- & -- & \textbf{\yes} \\
+Math on screen checked by        & --   & --    & L    & H    & L  & -- & \textbf{D} \\
+Lessons reused across videos     & --   & --    & --   & --   & L (prompt) & -- & \textbf{D (rules)} \\
+Cost per video reported          & \yes & tokens/time & \yes & -- & tokens/time & time & \yes \\
+Hard budget cap enforced         & --   & --    & --   & --   & -- & -- & \textbf{\yes} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+% =====================================================================================
+\section{System Overview}\label{sec:system}
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=4mm and 5mm,
+  llm/.style={draw, rounded corners, fill=orange!18, minimum height=9mm, align=center, font=\footnotesize},
+  det/.style={draw, rounded corners, fill=teal!14, minimum height=9mm, align=center, font=\footnotesize},
+  hum/.style={draw, rounded corners, fill=gray!15, minimum height=9mm, align=center, font=\footnotesize},
+  arr/.style={-{Stealth[length=2mm]}, thick}]
+\node[hum] (prompt) {Prompt};
+\node[llm, right=of prompt] (dir) {Director\\{\scriptsize storyboard, scenes, cues}};
+\node[hum, right=of dir] (rev) {Human\\review};
+\node[llm, right=of rev] (cod) {Coder\\{\scriptsize one file / scene}};
+\node[det, right=of cod] (val) {Validator\\{\scriptsize + learned rules}};
+\node[det, right=of val] (ren) {Preview render\\{\scriptsize layout / sync / math log}};
+\node[det, below=9mm of ren] (sol) {Layout solver\\{\scriptsize QP repair}};
+\node[det, left=6mm of sol] (math) {Math verifier\\{\scriptsize SymPy}};
+\node[llm, left=13mm of math] (fix) {Fixer\\{\scriptsize edits only}};
+\node[det, left=5mm of fix] (rules) {Fix-to-rule\\learning};
+\node[det, right=8mm of sol] (fin) {Final render\\{\scriptsize TTS + word alignment}};
+\node[det, right=4mm of fin] (asm) {Assembler};
+\draw[arr] (prompt) -- (dir);
+\draw[arr] (dir) -- (rev);
+\draw[arr] (rev) -- (cod);
+\draw[arr] (cod) -- (val);
+\draw[arr] (val) -- (ren);
+\draw[arr] (ren) -- (sol);
+\draw[arr] (sol) -- (math);
+\draw[arr] (math) -- node[above, font=\scriptsize]{hard issues} (fix);
+\draw[arr] (fix.north) |- node[pos=0.75, below, font=\scriptsize]{edit, re-check} ([yshift=-4mm]val.south) -- (val.south);
+\draw[arr] (fix) -- (rules);
+\draw[arr] (rules.north) |- node[pos=0.25, left, font=\scriptsize]{new rules} ([xshift=-4mm, yshift=-2mm]val.south) -- ([xshift=-4mm]val.south);
+\draw[arr] (sol) -- node[below, font=\scriptsize]{clean} (fin);
+\draw[arr] (fin) -- (asm);
+\end{tikzpicture}}
+\caption{MANImation Studio. Orange: LLM agents; teal: deterministic components (no model calls); gray: human
+input. The Fixer is called only for issues the deterministic stages cannot resolve, and its repeated repairs
+become validator rules.}
+\label{fig:pipeline}
+\end{figure*}
+
+Figure~\ref{fig:pipeline} shows the pipeline. It is a code-orchestrated state machine rather than a free-roaming
+agent, so every step can be inspected, checkpointed and priced.
+
+\textbf{Storyboard.} The \emph{Director} turns the prompt into a typed storyboard made of scenes and beats.
+\begin{itemize}
+  \item A \emph{scene} is one self-contained step of the explanation with its own visual stage. It becomes one
+        Manim file, and the screen is cleared between scenes.
+  \item A \emph{beat} is one or two narrated sentences plus a description of what changes on screen.
+\end{itemize}
+Every mathematical symbol keeps one color for the whole video, and every object is assigned a named layout zone
+(title band, caption band, center, left, right). The Director decides \emph{how many} scenes the topic needs and
+states why in one sentence. A deterministic pass then merges scenes with only one beat into a neighbor and
+enforces a cap derived from the remaining budget, without dropping any narration. The user reviews and edits the
+storyboard before any code is written.
+
+\textbf{Code generation.} The \emph{Coder} writes one file per scene. Its scope is limited: it writes against a
+small themed toolkit (layout zones, color roles, equation chains) and is shown matching examples from a cookbook
+of 18 scenes that the test suite renders. Generating per scene isolates failures, so one bug never breaks the
+whole video, and each scene can be revised on its own.
+
+\textbf{Validation and repair.} A static \emph{validator} parses each file before any render. It checks the
+required class shape, applies an import allow-list, blocks dangerous calls, flags unknown names with
+``did you mean'' suggestions, and automatically renames known ManimGL APIs to their Manim Community equivalents.
+The \emph{Fixer} works like a coding agent in an editor:
+\begin{itemize}
+  \item it receives the numbered file and a report of what is wrong;
+  \item it may only make \texttt{str\_replace} or \texttt{insert} edits; whole-file rewrites are refused;
+  \item it stops as soon as a re-check comes back clean, with at most eight turns.
+\end{itemize}
+
+\textbf{Cost control.} Every model call is logged with its token counts and price. A run stops \emph{before} a
+call that could exceed the per-video budget. Every step is checkpointed, so an interrupted run resumes without
+paying twice. Shared system prompts are cached.
+
+\textbf{Narration.} The final render narrates every beat with text-to-speech. All lines of a video are
+synthesized in one streaming session, which keeps the voice consistent: the mean pitch difference between lines
+dropped from about 19\,Hz with separate requests to about 6\,Hz. \TODO{describe how pitch drift was measured,
+or move this to a footnote}
+
+% =====================================================================================
+\section{Deterministic Guardrails}
+
+\subsection{Instrumented rendering}
+All generated scenes subclass a themed base scene. After each animation it records:
+\begin{itemize}
+  \item the bounding box of every visible object, the full TeX of each equation and the value of each number;
+  \item every animation in which one equation morphs into another;
+  \item the start time, duration and word timings of each narration line, and when each cued animation started.
+\end{itemize}
+Every object created by the scene code gets a sequential id. Objects created inside a running animation, such as
+the per-frame copies that updaters make, are excluded. As a result, ids are identical across renders of the same
+file at any frame rate. This log feeds all four guardrails.
+
+While building it, we found that the obvious visibility test (an object's own opacity) treats every
+\texttt{MathTex} as invisible, because only its sub-paths carry paint. A layout checker built that way never
+sees overlapping equations; ours tests the painted parts.
+
+\subsection{Layout solver}\label{sec:layout}
+Let $\mathcal{M}$ be the set of movable objects: those with an id and without updaters. We solve for a
+displacement $d_i=(dx_i,dy_i)$ for each $i\in\mathcal{M}$:
+\begin{equation}
+\min_{d}\ \sum_{i\in\mathcal{M}} w_i\,\lVert d_i\rVert^2
+\end{equation}
+subject to constraints collected over \emph{every} snapshot in the log. Frame constraints keep each object, with
+box $[x_0,x_1]\times[y_0,y_1]$, inside the frame:
+\begin{equation}
+-\tfrac{W}{2}+m \le x_0+dx_i,\qquad x_1+dx_i\le \tfrac{W}{2}-m
+\end{equation}
+and likewise in $y$, where $W$ is the frame width and $m$ a margin. Separation constraints apply to every pair of
+texts $(a,b)$ from different objects that overlap: they must be pushed apart by a gap $g$ along the axis of
+smaller penetration, for example
+\begin{equation}
+y_0^{b}+dy_b-(y_1^{a}+dy_a)\ge g .
+\end{equation}
+Preservation constraints keep nearby texts that do not overlap from colliding after the move. Objects larger than
+the frame are first scaled to fit. Titles and captions get a higher weight $w_i$, so body content moves first. We
+solve the program with SLSQP~\cite{kraft1988slsqp}.
+
+The solution is written into the scene file as a one-line \texttt{layout\_fix} attribute that maps object ids
+to $(dx,dy,\text{scale})$. The base scene applies each entry the first time its object is used, before any
+animation captures its position. The file stays self-contained, and the repair is an edit, never a rewrite.
+
+Two safeguards keep the fix correct. Ids follow creation order, so the fix records a hash of the code it was
+computed for; when the code changes, the fix is dropped and re-solved. And if a round does not reduce the number
+of violations, it is reverted, and those violations go to the Fixer.
+
+\subsection{Word-level synchronization}\label{sec:sync}
+\textbf{Cues.} For each beat, the Director may list up to three \emph{cues}. A cue is a phrase quoted from the
+beat's narration plus the action that starts on it, for example ``tangent line'' $\rightarrow$ draw the tangent.
+Cues whose phrase does not occur in the narration are dropped, including after the user edits the storyboard. The
+Coder implements each cue as \texttt{self.wait\_until\_word("tangent line")} immediately before the corresponding
+animation.
+
+\textbf{Word timing.} When a narration line starts, its audio is aligned to its script with one of three methods:
+\begin{itemize}
+  \item \emph{estimate}: the line's duration is spread over its words in proportion to syllables, with pauses at
+        punctuation (text only, no audio);
+  \item \emph{energy}: speech and pause segments are detected in the audio signal, and phrases are mapped to
+        segments (no model);
+  \item \emph{whisper}: word timestamps come from faster-whisper~\cite{radford2023whisper,fasterwhisper} and are
+        matched back to the script by sequence alignment, so recognition errors do not matter.
+\end{itemize}
+\texttt{wait\_until\_word} waits until the phrase's start time. If that moment has already passed because earlier
+animations ran long, the delay is logged as a \texttt{cue\_late} violation, and delays over 1\,s are sent to the
+Fixer. Long silent stretches at the end of a beat are reported as \texttt{dead\_air} but not repaired, because
+letting a visual play out in silence is often intended.
+
+\textbf{AVSE.} For each cue $c$ we define
+\begin{equation}
+\mathrm{AVSE}(c)=\bigl|\,t_{\text{start}}(c)-t_{\text{heard}}(c)\,\bigr|,
+\end{equation}
+where $t_{\text{start}}$ is the render time at which the cued animation starts, and $t_{\text{heard}}$ is the time
+its first word is heard, according to a \emph{reference} alignment of the final audio. To avoid judging the
+whisper condition by itself, the reference uses a larger model (\texttt{small.en}) than the scheduler
+(\texttt{base.en}). We report the mean, median and 90th percentile, and the share of cues within 100 and
+250\,ms.
+
+\subsection{Math verifier}\label{sec:math}
+The verifier reads the TeX that was actually displayed, and every equation morph, from the render log.
+
+\textbf{Statements.} Equations are split at top-level relations ($=$, $\approx$) and parsed with
+SymPy~\cite{meurer2017sympy}.
+\begin{itemize}
+  \item \emph{Numeric} statements are evaluated. The tolerance follows the precision written on screen: half a
+        unit in the last shown digit for $=$, one unit for $\approx$.
+  \item \emph{Symbolic} statements are tested at random points. An equation containing a derivative, integral,
+        limit or sum must hold everywhere, or it is an error.
+  \item An equation in several symbols with the same symbols on both sides is reported as suspicious when it
+        fails, since it is almost always meant as an identity.
+  \item Other equations, such as $x^2+6x-7=0$, are conditions to be solved and are not judged on their own.
+\end{itemize}
+
+\textbf{Derivation steps.} When equation $A$ morphs into equation $B$, the step passes if $A$ and $B$
+\begin{itemize}
+  \item have the same solution set (one unknown, compared through polynomial roots),
+  \item are proportional, or
+  \item are linked by substituting a side that is a single symbol, as when solving for a variable.
+\end{itemize}
+A step that loses or gains solutions is a warning. A step that breaks the previous equation is an error.
+
+TeX the parser cannot handle (prose in \texttt{\textbackslash text}, units, set notation) counts as
+\emph{unverified}, never as an error. This keeps false alarms rare, and coverage is reported separately. Errors
+go to the Fixer with the exact equation and the values found.
+
+\subsection{Fix-to-rule learning}\label{sec:rules}
+Each Fixer session that ends clean is logged together with its edits. Edits of four shapes are generalized into
+candidate rules:
+\begin{itemize}
+  \item rename a name (\texttt{ShowCreation}$\rightarrow$\texttt{Create});
+  \item rename an attribute (\texttt{.get\_graph}$\rightarrow$\texttt{.plot});
+  \item drop a keyword (\texttt{Axes(x\_min=...)});
+  \item rename a keyword (\texttt{Text(size=)}$\rightarrow$\texttt{font\_size}).
+\end{itemize}
+A candidate becomes a rule only if two conditions hold. First, at least two different scenes needed the same
+repair. Second, it is safe against the installed library: introspecting the class signatures along the method
+resolution order must show that the old name or keyword is absent from the real API and the new one is present.
+The validator applies rules as precise syntax-tree edits before any render, so a learned mistake never costs an
+LLM call again.
+
+% =====================================================================================
+\section{Experimental Setup}\label{sec:setup}
+
+\TODO{Write after the experiments are planned in detail. Planned content:}
+\begin{itemize}
+  \item \textbf{Prompts:} \TODO{number and list of topics (math / physics / CS), e.g., our 15 topics, optionally
+        topics shared with TheoremExplainBench or MMMC}
+  \item \textbf{Models and settings:} \TODO{LLM per agent, budget per video, Fixer turn limit, render quality}
+  \item \textbf{Conditions:} \TODO{full system; all guardrails off; single-shot LLM baseline; optional solver-off}
+  \item \textbf{Metrics:} render success, first-try clean rate, Fixer turns per scene, layout problems found and
+        share repaired by the solver, math errors caught and remaining, learned-rule auto-fixes, US\$ per video,
+        AVSE, \TODO{human ratings}
+  \item \textbf{Human evaluation:} \TODO{participants, rating scale, procedure}
+\end{itemize}
+
+% =====================================================================================
+\section{Results}\label{sec:results}
+
+\subsection{Component benchmarks}
+These benchmarks test each guardrail in isolation and need no LLM calls.
+
+\textbf{Math verifier.} We built 60 correct items (35 on-screen statements and 25 derivation steps) and injected
+one realistic error at a time (wrong number, flipped sign, wrong exponent, swapped operator), giving 95 mutated
+items (Table~\ref{tab:math}). No correct item that the verifier could check was flagged. It caught 98.8\% of the
+injected errors it could check, and 87.4\% of all injected errors. Every mutated derivation step was caught. The
+misses are single-variable identities (e.g., $x^3\cdot x^2=x^3$), which cannot be told apart from equations to be
+solved, and one mutation ($1^2\rightarrow1^4$) that does not change the value.
+
+\begin{table}[t]
+\centering
+\caption{Math verifier on the fault-injection benchmark.}
+\label{tab:math}
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & Statements & Steps & All \\
+\midrule
+Correct items                     & 35    & 25    & 60 \\
+\quad coverage                    & 97.1\% & 96.0\% & 96.7\% \\
+\quad false-positive rate         & 0.0\% & 0.0\% & \textbf{0.0\%} \\
+Injected errors                   & 54    & 41    & 95 \\
+\quad coverage                    & 79.6\% & 100\% & 88.4\% \\
+\quad detected (of checkable)     & 97.7\% & 100\% & \textbf{98.8\%} \\
+\quad detected (of all)           & 77.8\% & 100\% & 87.4\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Word-level synchronization.} We rendered six cookbook scenes containing 12 cues, with gTTS narration,
+under each timing condition (Table~\ref{tab:sync}, Fig.~\ref{fig:sync}).
+\begin{itemize}
+  \item Without cues, animations simply play in sequence and start on average 793\,ms away from their words,
+        usually too early.
+  \item Text-only estimates reduce the error to 334\,ms.
+  \item The energy method, which needs no model, reaches 156\,ms.
+  \item Forced alignment reaches 137\,ms, with 83\% of cues within 250\,ms.
+\end{itemize}
+Part of the remaining error comes from frame quantization (67\,ms at 15\,fps) and from disagreement between the
+two alignment models. The rest is cues whose preceding animation ran past the word; the system reports these as
+\texttt{cue\_late}.
+
+\begin{table}[t]
+\centering
+\caption{Audio-visual sync error (AVSE, ms) by timing method; 12 cues, reference: Whisper small.en.}
+\label{tab:sync}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Timing & MAE & Median & P90 & $\le$100\,ms & $\le$250\,ms \\
+\midrule
+None (sequential)   & 793 & 384 & 1820 & 0\%  & 8\% \\
+Estimate (text)     & 334 & 190 & 913  & 33\% & 50\% \\
+Energy (signal)     & 156 & 120 & 300  & 42\% & 67\% \\
+Whisper (aligned)   & \textbf{137} & \textbf{100} & \textbf{260} & \textbf{58\%} & \textbf{83\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[ybar, width=\columnwidth, height=4.2cm, bar width=14pt, ymin=0, ymax=920,
+  symbolic x coords={None,Estimate,Energy,Whisper}, xtick=data, ylabel={AVSE (ms)},
+  nodes near coords, nodes near coords style={font=\scriptsize}, tick label style={font=\footnotesize},
+  label style={font=\footnotesize}, legend style={font=\scriptsize, at={(0.98,0.95)}, anchor=north east},
+  enlarge x limits=0.18]
+\addplot coordinates {(None,793) (Estimate,334) (Energy,156) (Whisper,137)};
+\addplot coordinates {(None,384) (Estimate,190) (Energy,120) (Whisper,100)};
+\legend{mean, median}
+\end{axis}
+\end{tikzpicture}
+\caption{Sync error by timing method.}
+\label{fig:sync}
+\end{figure}
+
+\textbf{Layout solver.} On a test scene with two overlapping labels and an equation extending past the right edge
+of the frame, one solve (under 0.1\,s) and one re-render removed all three violations without an LLM call. The
+labels moved apart symmetrically by exactly the distance needed, and the equation moved back inside the margin.
+
+\subsection{End-to-end evaluation}
+\TODO{To be written after the experiments. Planned content: Table~\ref{tab:main} (success, first-try rate, Fixer
+turns, layout problems repaired by the solver, math errors remaining, cost per video, per condition), the
+learning curve of Fixer calls across batches sharing one rule store, AVSE on the generated videos, and the human
+ratings.}
+
+\begin{table}[t]
+\centering
+\caption{End-to-end results. \TODO{fill from the experiments}}
+\label{tab:main}
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Condition & Success & 1st-try & Fix turns & Layout & Math err. & \$/video \\
+ & & & /scene & by solver & left & \\
+\midrule
+Single-shot LLM & \tbd & \tbd & -- & -- & \tbd & \tbd \\
+No guardrails   & \tbd & \tbd & \tbd & -- & \tbd & \tbd \\
+\textbf{Full}   & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================================
+\section{Discussion and Limitations}
+
+Deterministic guardrails do not replace the LLM. They narrow its job to the problems that need reasoning, and
+they make quality measurable with numbers that do not depend on another model's opinion. Their limits are
+explicit:
+\begin{itemize}
+  \item \textbf{Layout:} the solver cannot move objects that updaters redraw every frame, and it cannot fix text
+        that is too small. Object ids depend on creation order, so a fix must be recomputed when the code
+        changes.
+  \item \textbf{Math:} the verifier judges only what it can parse. Physics with units, set notation and prose
+        stay unverified, which is why coverage is reported. Single-variable identities cannot be told apart from
+        equations to solve.
+  \item \textbf{Sync:} accuracy is bounded by the frame rate and by the reference aligner, which should itself be
+        validated against hand-annotated timings. The current benchmark is small (12 cues).
+  \item \textbf{Rules:} learned rules cover four edit shapes and need at least two independent occurrences.
+  \item \textbf{Generality:} the LLM-dependent results depend on the models used, and the system targets 2D Manim
+        Community scenes.
+\end{itemize}
+
+\textbf{Ethical considerations.} Educational content that looks polished but is wrong can mislead learners. The
+math verifier reduces this risk but cannot check every claim. Human review of the storyboard remains part of the
+workflow, and generated videos should be checked by a teacher before classroom use.
+
+% =====================================================================================
+\section{Conclusion}
+
+We showed how a prompt-to-animation agent can become cheaper, better synchronized and more trustworthy by
+verifying instead of regenerating:
+\begin{itemize}
+  \item a layout solver repairs geometry;
+  \item forced alignment ties animation to speech;
+  \item a symbolic verifier checks the mathematics on screen;
+  \item repeated repairs turn into free rules.
+\end{itemize}
+Each component is deterministic and also serves as a metric. Future work includes a larger end-to-end study with
+learners, extending the verifier to units and physical laws, and replacing more model judgments with exact
+checks. \TODO{repository URL}
+
+\section*{Acknowledgment}
+\TODO{supervisor, institution}
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

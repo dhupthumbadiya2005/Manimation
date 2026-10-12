@@ -82,6 +82,25 @@ All Claude calls: Anthropic Python SDK, streaming + `.get_final_message()`, `fal
 - **Credits exhausted**: a 402 `billing_error` (or low-balance 400) stops the whole run immediately with a clear message, the billing link, and the `--resume` command. API surfaces it as error code `credits_exhausted`.
 - Measured: a 2-scene narrated video cost **$0.073**; a live edit-based fix cost **$0.015**.
 
+## 2c. Deterministic guardrails (research version, 2026-10-10)
+
+Design rule: *verify, don't regenerate*. Details, metrics and results: [RESEARCH.md](RESEARCH.md).
+
+- **Scenes are chosen by the Director.** A scene = one step with its own picture (one Manim file, stage cleared
+  between scenes). The Director picks the count and explains it (`scene_rationale`); `Storyboard.fit_scene_count`
+  merges one-beat scenes and enforces a budget-derived cap without dropping narration. The UI no longer asks.
+- **Layout solver** (`pipeline/layout_solver.py`): quadratic program over the preview's layout log; result written
+  as a `layout_fix` class attribute (object id → dx, dy, scale), applied by `ThemedScene`. Dropped automatically
+  when the code changes (ids follow creation order). Runs before the Fixer.
+- **Word-level sync** (`manim_kit/align.py`, `self.wait_until_word(...)`): Director cues → Coder waits on the word;
+  timings from the narration audio (whisper / energy / estimate). `cue_late` > 1 s goes to the Fixer; `dead_air`
+  is reported only.
+- **Math verifier** (`pipeline/math_verify.py`): SymPy checks of on-screen equations and derivation steps captured
+  in the render log; hard errors go to the Fixer.
+- **Fix-to-rule learning** (`pipeline/rules.py`): successful Fixer edits → candidate rules → validator rules once
+  seen in ≥ 2 scenes and safe against the installed Manim. Store: `<data_dir>/learned/`.
+- Violations now carry a `severity`: `hard` ones make a scene unclean (Fixer), `soft` ones are only reported.
+
 ## 3. Theme System (3Blue1Brown default)
 
 `Theme` = pydantic model, serialized in DB, rendered into `manim_kit/theme.py` at render time.
@@ -167,6 +186,9 @@ Status as of 2026-10-03:
 4. **Backend API** — done: REST + WebSocket events, one background worker, projects stored as checkpointed folders (no separate DB: the folder already holds every step, so a DB would duplicate it).
 5. **Frontend** — done: React + Vite, Create → Storyboard review/edit → live progress → per-scene change requests (applied as edits) → final video; credits-exhausted banner with Resume.
 6. **Hardening** — eval script ready (`scripts/eval.py`, 15 prompts); free API-signature hints for the Fixer. Running the eval needs credits.
+7. **Research guardrails** — done (2026-10-10): automatic scene count, layout solver, word-level sync + AVSE,
+   math verifier, fix-to-rule learning, ablation flags, `scripts/math_eval.py` and `scripts/sync_eval.py`
+   (both free). Still to run with credits: main eval, ablations, learning curve (see RESEARCH.md).
 
 ---
 
