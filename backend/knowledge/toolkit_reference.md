@@ -52,7 +52,7 @@ Frame is 14.2 x 8 units. Zones: `TOP` (title band), `BOTTOM` (caption band), `CE
 `LEFT` / `RIGHT` (halves of the main area), `FULL`.
 
 - `place_in_zone(mob, "CENTER", align="center"|"top"|"bottom"|"left"|"right")` -> shrinks to fit, moves; returns mob.
-- `zone("LEFT")` -> Zone with `.x0 .x1 .y0 .y1 .width .height .center`.
+- `zone("LEFT")` -> Zone with `.x0 .x1 .y0 .y1 .width .height .center` (`.center` is a 3D point: `zone("CENTER").center + RIGHT * 2` works).
 - Two objects in the same zone overlap unless you `stack(...)` them or `.next_to(...)` one off the other.
 - Clear the stage between beats when the next beat shows new content: `clear_scene(self)`.
 

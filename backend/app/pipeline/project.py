@@ -53,6 +53,9 @@ class ProjectState:
 
 class Project:
     def __init__(self, root: Path):
+        # Absolute: renders run in their own working directory, so a relative
+        # path (e.g. ``--resume ../data/projects/<id>``) would not resolve there.
+        root = Path(root).resolve()
         self.root = root
         self.scenes_dir = root / "scenes"
         self.renders_dir = root / "renders"

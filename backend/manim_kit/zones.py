@@ -34,8 +34,9 @@ class Zone:
         return self.y1 - self.y0
 
     @property
-    def center(self) -> tuple[float, float]:
-        return ((self.x0 + self.x1) / 2, (self.y0 + self.y1) / 2)
+    def center(self) -> tuple[float, float, float]:
+        """3D like every Manim point, so ``zone(...).center + RIGHT`` works."""
+        return ((self.x0 + self.x1) / 2, (self.y0 + self.y1) / 2, 0.0)
 
     def contains(self, x0: float, x1: float, y0: float, y1: float, tol: float = 1e-3) -> bool:
         return (x0 >= self.x0 - tol and x1 <= self.x1 + tol

@@ -11,7 +11,7 @@ from manim_kit import *
 class UnitCircleEuler(ThemedVoiceoverScene):
     def construct(self):
         z = zone("LEFT")
-        center = np.array([*z.center, 0.0])
+        center = np.array(z.center)
         r = 1.8
         theta = ValueTracker(0.6)
 

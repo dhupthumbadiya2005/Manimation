@@ -49,9 +49,14 @@ class RenderResult:
         return self.ok and not self.hard
 
 
+LOG_NOISE = re.compile(r"^\s*(INFO|DEBUG)\s|partial_movie_files|Caching disabled|^\s+'?/.*\.mp4'?$|^\s+[\w/.-]+/media/")
+
+
 def _trim_error(text: str, scene_file: Path) -> str:
     text = ANSI.sub("", text)
-    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    # Manim's INFO log (and the path lines it wraps onto) would push the actual
+    # exception out of the kept tail, leaving the Fixer to guess.
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip() and not LOG_NOISE.search(ln)]
     # Keep the tail (exception + the frames closest to it); that is what matters.
     tail = "\n".join(lines[-45:])
     tail = tail.replace(str(scene_file.parent) + os.sep, "")
@@ -101,7 +106,8 @@ def render_scene(scene_file: Path, class_name: str, out_dir: Path, *, quality: s
                                   f"updater/loop never finishes; shorten run_times or simplify.")
     seconds = round(time.monotonic() - start, 1)
     if proc.returncode != 0:
-        return RenderResult(False, seconds, error=_trim_error(proc.stderr + proc.stdout, scene_file))
+        # stdout (progress log) first, stderr (the traceback) last: the tail is what is kept.
+        return RenderResult(False, seconds, error=_trim_error(proc.stdout + "\n" + proc.stderr, scene_file))
 
     videos = [p for p in media.rglob(f"{class_name}.mp4") if "partial_movie_files" not in p.parts]
     video = max(videos, key=lambda p: p.stat().st_mtime) if videos else None

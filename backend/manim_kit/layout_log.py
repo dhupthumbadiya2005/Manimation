@@ -51,8 +51,13 @@ def _box(mob) -> list[float] | None:
 def _is_visible(mob) -> bool:
     # Container mobjects (MathTex, VGroup) have opacity 0 themselves; their
     # parts carry the paint, so look at every part that has points.
+    # Plain Mobjects that are not drawn (ValueTracker keeps its value as a point
+    # at x = value) must not count as on-screen objects.
+    from manim import ImageMobject, VMobject
+    if isinstance(mob, ImageMobject):
+        return True
     try:
-        return any(m.get_fill_opacity() > 0.01 or m.get_stroke_opacity() > 0.01
+        return any(isinstance(m, VMobject) and (m.get_fill_opacity() > 0.01 or m.get_stroke_opacity() > 0.01)
                    for m in mob.family_members_with_points())
     except Exception:
         return True

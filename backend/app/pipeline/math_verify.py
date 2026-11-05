@@ -33,7 +33,10 @@ from typing import Any
 
 RELATIONS = [r"\approx", r"\neq", r"\leq", r"\geq", r"\le", r"\ge", "=", "<", ">"]
 CHECKED_RELATIONS = {"=", r"\approx"}
-STRIP = [r"\left", r"\right", r"\displaystyle", r"\,", r"\;", r"\!", r"\quad", r"\qquad", r"\limits"]
+STRIP = [r"\left", r"\right", r"\displaystyle", r"\,", r"\;", r"\!", r"\limits"]
+# Words / spacing that separate items of a list ("x = 3 \quad\text{or}\quad x = 2").
+LIST_SEPARATORS = re.compile(r"\\text\{\s*(or|and)\s*\}|\\qquad|\\quad")
+DEGREES = re.compile(r"(\d+(?:\.\d+)?)\s*\^\s*\{?\s*\\circ\s*\}?")
 UNPARSEABLE = re.compile(r"\\(text|mathrm|operatorname|mbox|textbf|underbrace|overbrace|cases|begin|end|"
                          r"ldots|cdots|dots|in|forall|exists|rightarrow|Rightarrow|implies|iff|mid)(?![a-zA-Z])"
                          r"|%|\\{|\\}|\[|\]|\\\\|&")
@@ -68,6 +71,8 @@ class MathReport:
 
 def _clean(tex: str) -> str:
     t = tex.replace("{{", "{").replace("}}", "}")
+    t = DEGREES.sub(r"(\1 \\cdot \\frac{\\pi}{180})", t)        # 90^\circ -> 90*pi/180
+    t = LIST_SEPARATORS.sub(",", t)
     for s in STRIP:
         t = t.replace(s, " ")
     t = re.sub(r"\\(dfrac|tfrac)", r"\\frac", t)
@@ -77,16 +82,36 @@ def _clean(tex: str) -> str:
     return t.strip().rstrip(".,;").strip()
 
 
+def split_items(tex: str) -> list[str]:
+    """A list of results such as ``x = 3, \\; x = 2`` or ``x = 3 \\quad\\text{or}\\quad x = 2``
+    is several statements, not one chain: split at top-level commas / semicolons."""
+    t = _clean(tex)
+    items, depth, last = [], 0, 0
+    for i, c in enumerate(t):
+        if c in "{([":
+            depth += 1
+        elif c in "})]":
+            depth -= 1
+        elif depth == 0 and c in ",;":
+            items.append(t[last:i])
+            last = i + 1
+    items.append(t[last:])
+    return [x.strip() for x in items if x.strip()]
+
+
 def split_relations(tex: str) -> list[tuple[str, str, str]]:
     """``a = b \\approx c`` -> [(a, '=', b), (b, '\\approx', c)], split only at
-    brace depth 0."""
-    t = _clean(tex)
+    bracket depth 0, separately for each item of a list."""
+    items = split_items(tex)
+    if len(items) > 1:
+        return [rel for item in items for rel in split_relations(item)]
+    t = items[0] if items else ""
     parts, ops, depth, i, last = [], [], 0, 0, 0
     while i < len(t):
         c = t[i]
-        if c == "{":
+        if c in "{([":
             depth += 1
-        elif c == "}":
+        elif c in "})]":
             depth -= 1
         elif depth == 0:
             for rel in RELATIONS:
@@ -272,6 +297,11 @@ def _implies(a, b, symbols) -> bool | None:
 def check_step(prev_tex: str, next_tex: str) -> tuple[str, str]:
     """('ok'|'error'|'warning'|'unverified', detail) for one derivation step."""
     ctx = prev_tex + " " + next_tex
+    if len(split_items(prev_tex)) > 1 or len(split_items(next_tex)) > 1:
+        # Lists of results (x = 3 or x = 2): same set in any order passes; each
+        # item is checked as a statement on its own.
+        same = sorted(split_items(prev_tex)) == sorted(split_items(next_tex))
+        return ("ok", "") if same else ("unverified", "")
     a, b = _equation(prev_tex, ctx), _equation(next_tex, ctx)
     if a is None or b is None:
         # Expression -> expression (no '='): must be the same value.
@@ -285,6 +315,10 @@ def check_step(prev_tex: str, next_tex: str) -> tuple[str, str]:
         return ("ok", "") if same else ("warning", "the expression changes value in this morph")
     d1, d2 = a[0] - a[1], b[0] - b[1]
     symbols = d1.free_symbols | d2.free_symbols
+    if d2.free_symbols < d1.free_symbols:
+        # Numbers were plugged into a formula (R = v^2 sin 2θ / g -> R = 20^2 sin 90° / 9.8):
+        # an instantiation, not an equivalent rewrite. Its numbers are checked as a statement.
+        return "unverified", ""
     if not symbols:
         return "unverified", ""   # numeric steps are checked as statements
     z1, z2 = _vanishes(d1, symbols), _vanishes(d2, symbols)

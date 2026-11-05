@@ -34,7 +34,7 @@ def place_in_zone(mob: Mobject, zone_name: str = "CENTER", align: str = "center"
     s = fit_scale(mob.width, mob.height, z, padding, allow_grow)
     if s != 1.0:
         mob.scale(s)
-    cx, cy = z.center
+    cx, cy, _ = z.center
     x, y = cx, cy
     if align == "top":
         y = z.y1 - padding - mob.height / 2

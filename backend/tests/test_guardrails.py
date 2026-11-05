@@ -304,3 +304,63 @@ def test_pipeline_check_repairs_layout_for_free(tmp_path, monkeypatch):
     assert state.layout["found"] >= 2 and state.layout["fixed"] == state.layout["found"]
     assert "layout_fix = {" in project.scene_file("scene_01").read_text()
     assert any("layout solver (free)" in line for line in logs)
+
+
+ERROR_SCENE = '''from manim import *
+from manim_kit import *
+
+
+class Scene01(ThemedVoiceoverScene):
+    def construct(self):
+        with self.voiceover(text="One, two, three.") as tracker:
+            for i in range(6):
+                self.play(FadeIn(Dot(RIGHT * i)), run_time=0.2)
+            x = [1, 2] + np.array([1, 2, 3])
+'''
+
+
+@pytest.mark.render
+def test_render_error_keeps_the_exception_not_the_progress_log(tmp_path):
+    """Manim's INFO log used to push the traceback out of the Fixer's report."""
+    f = tmp_path / "scene_01.py"
+    f.write_text(ERROR_SCENE)
+    r = render_scene(f, "Scene01", tmp_path / "out")
+    assert not r.ok and "ValueError: operands could not be broadcast" in r.error
+    assert "partial_movie_files" not in r.error
+
+
+def test_zone_center_is_a_3d_point():
+    from manim_kit.zones import ZONES
+    assert len(ZONES["CENTER"].center) == 3
+
+
+def test_project_paths_are_absolute(tmp_path, monkeypatch):
+    from app.pipeline.project import Project
+    monkeypatch.chdir(tmp_path)
+    assert Project(Path("data/projects/x")).scene_file("scene_01").is_absolute()
+
+
+# Real false alarms seen in generated videos (2026-10-13); each cost extra Fixer turns.
+
+def test_plugging_numbers_into_a_formula_is_not_a_wrong_step():
+    verdict, _ = check_step(r"R  = \frac{  v ^2 \sin(2  \theta )}{  g  }", r"R = \frac{20^2 \sin(90^\circ)}{9.8}")
+    assert verdict != "error"
+
+
+def test_degrees_are_understood():
+    tex = r"R = \frac{20^2 \sin(90^\circ)}{9.8} \approx 40.8"
+    lhs, op, rhs = split_relations(tex)[1]
+    assert check_statement(lhs, op, rhs, tex)[0] == "ok"
+
+
+def test_a_list_of_answers_is_not_a_chain():
+    assert split_relations(r"x = 2, \; x = 3") == [("x", "=", "2"), ("x", "=", "3")]
+    assert check_step(r"x = 3 \quad \text{or} \quad x = 2", r"x = 2, \; x = 3")[0] == "ok"
+    report = verify_log({"snapshots": [{"t": 1.0, "objects": [{"tex": r"x = 2, \; x = 3"}]}], "derivations": []})
+    assert report.errors == []
+
+
+def test_value_trackers_are_not_on_screen_objects():
+    from manim import ValueTracker
+    from manim_kit.layout_log import _is_visible
+    assert not _is_visible(ValueTracker(10))
