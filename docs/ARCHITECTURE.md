@@ -50,6 +50,8 @@ A **code-orchestrated pipeline** (plain Python state machine, not an autonomous 
 | 6 | **Visual Critic** | LLM (vision) + deterministic | `claude-sonnet-5-5` | Keyframes + layout log → pass / list of concrete fixes (fed back to Debugger; max 2 rounds) |
 | 7 | **Assembler** | Deterministic | — | Re-render passed scenes at `-qh`/1080p60, ffmpeg concat, output mp4 + per-scene clips |
 
+**Model choice (2026-12):** each project stores its model, either `claude` (the table above, per `MANIMATION_PROFILE`) or `gpt-5.4` on Azure AI Foundry. `app/llm/models.py` lists both with prices and reports which are configured; `orchestrator.make_llm` picks `LLM` (Anthropic) or `AzureLLM`. `AzureLLM` (`app/llm/azure.py`) has the same `structured` / `message` interface: it translates Anthropic messages and tools (including the text-editor tool, as an explicit function schema) to OpenAI Chat Completions on the Azure v1 endpoint, maps the reply back to content blocks with Anthropic-shaped `usage`, gets structured output through JSON mode plus pydantic validation (one retry), and records cost through the same `Budget`. Azure content-filter blocks become `LLMRefusalError`; billing/quota errors pause the run like Anthropic's credit errors.
+
 All Claude calls: Anthropic Python SDK, streaming + `.get_final_message()`, `fallbacks: "default"` (server-side refusal fallback beta), prompt caching on the large static system prompts (theme API + cookbook), structured outputs (`output_config.format`) for Director and Critic.
 
 ### Why these choices
@@ -141,6 +143,8 @@ backend/
 │   │   ├── validator.py  renderer.py  assembler.py  frames.py
 │   │   └── prompts/            # versioned system prompts (.md)
 │   ├── llm/client.py           # Anthropic client, caching, fallbacks, retries, cost logging
+│   ├── llm/azure.py            # GPT-5.4 on Azure AI Foundry behind the same interface
+│   ├── llm/models.py           # the two selectable models, prices, configured or not
 │   └── worker.py               # asyncio job queue + ProcessPool for renders
 ├── manim_kit/                  # theme.py, base_scene.py, helpers.py, zones.py, layout_log.py
 ├── knowledge/                  # cookbook/, errors.yaml, api_reference.md

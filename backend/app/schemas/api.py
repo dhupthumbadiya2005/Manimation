@@ -18,6 +18,8 @@ class CreateProject(BaseModel):
     max_scenes: int | None = Field(default=None, ge=1, le=6)
     budget_usd: float = Field(default=0.75, gt=0, le=20)
     theme_id: str = "3b1b"
+    # app.llm.models id; None = the server default
+    model: str | None = None
 
 
 class GenerateRequest(BaseModel):
@@ -31,6 +33,8 @@ class ReviseRequest(BaseModel):
 
 class ResumeRequest(BaseModel):
     budget_usd: float | None = Field(default=None, gt=0, le=20)
+    # switch the model before resuming (e.g. after a provider ran out of credits)
+    model: str | None = None
     final_quality: Quality = "medium"
 
 
@@ -61,6 +65,7 @@ class ProjectView(BaseModel):
     request: str
     audience: str
     theme_id: str
+    model: str
     phase: str
     error: dict | None
     busy: bool

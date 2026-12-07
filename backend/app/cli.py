@@ -24,7 +24,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--budget", type=float, help=f"max USD for this video (default {config.settings.budget_usd})")
     p.add_argument("--max-scenes", "--scenes", dest="scenes", type=int,
                    help=f"hard cap on scenes (default: the Director decides, up to {config.settings.max_scenes})")
-    p.add_argument("--profile", choices=sorted(config.PROFILES), help="economy (default) or quality")
+    p.add_argument("--model", choices=["claude", "gpt-5.4"],
+                   help="claude (Anthropic) or gpt-5.4 (Azure AI Foundry); default: MANIMATION_MODEL, "
+                   "else the first configured one")
+    p.add_argument("--profile", choices=sorted(config.PROFILES), help="Claude only: economy or quality")
     p.add_argument("--tts", choices=["deepgram", "gtts", "silent"], help="narration for the final render")
     p.add_argument("--voice", help="Deepgram Flux voice, e.g. flux-priya-en, flux-meena-en, flux-naveen-en")
     p.add_argument("--quality", choices=["low", "medium", "high"], default="high", help="final render quality")
@@ -40,15 +43,18 @@ def main(argv: list[str] | None = None) -> int:
                                     "demo_mode": True if args.demo else None}.items() if v is not None}
     config.settings = dataclasses.replace(config.settings, **overrides)
 
+    from app.llm import models
     from app.pipeline import orchestrator  # after settings are final
 
+    model = args.model or (models.CLAUDE if args.profile else None)
+
     # manim configures root logging at import; keep HTTP request logs out of the output
-    for name in ("httpx2", "httpx", "anthropic"):
+    for name in ("httpx2", "httpx", "anthropic", "openai"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
     project = orchestrator.open_project(request=args.request, resume=args.resume,
                                         audience=args.audience, budget_usd=args.budget,
-                                        theme_id=args.theme)
+                                        theme_id=args.theme, model=model)
     try:
         orchestrator.run(project, final_quality=args.quality)
         code = 0

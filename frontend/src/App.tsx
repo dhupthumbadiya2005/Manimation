@@ -46,7 +46,7 @@ export default function App() {
           </span>
         )}
         {health && !health.demo_mode && !health.api_key_configured && (
-          <span className="pill warn">No API key configured</span>
+          <span className="pill warn">Selected model is not configured</span>
         )}
       </header>
       {offline && <div className="banner error">Cannot reach the backend. Start it with <code>uv run uvicorn app.main:app</code>.</div>}

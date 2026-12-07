@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import BudgetExceededError
+from .models import AZURE, MODELS
 
 # USD per million tokens: (input, output, cache read, cache write 5m)
 PRICES: dict[str, tuple[float, float, float, float]] = {
@@ -22,6 +23,9 @@ PRICES: dict[str, tuple[float, float, float, float]] = {
     "claude-sonnet-5": (2.00, 10.00, 0.20, 2.50),
     "claude-haiku-4-5": (1.00, 5.00, 0.10, 1.25),
 }
+# Azure: no separate cache-write price.
+PRICES.update({m.id: (m.input_usd, m.output_usd, m.cached_usd, m.input_usd)
+               for m in MODELS if m.provider == AZURE})
 FALLBACK_PRICE = PRICES["claude-opus-4-8"]  # unknown model -> price conservatively
 
 # Don't start a call with less than this left; a single call can cost a few cents.

@@ -16,8 +16,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+import websockets.http11
+
 from app import config
 from app.api.events import EventHub
+
+# The WebSocket handshake carries every cookie the browser holds for "localhost"
+# (other local dev apps add many). Past 8 KB in one header line, websockets answers
+# 431 and the live log never connects. Read per request, so setting it here works.
+websockets.http11.MAX_LINE_LENGTH = max(websockets.http11.MAX_LINE_LENGTH, 65536)
 from app.api.jobs import JobRunner
 from app.api.routes import router
 

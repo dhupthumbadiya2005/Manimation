@@ -1,4 +1,4 @@
-import type { Health, ProjectSummary, ProjectView, Quality, Storyboard, Theme } from "./types";
+import type { Health, ModelOption, ProjectSummary, ProjectView, Quality, Storyboard, Theme } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -31,10 +31,11 @@ const post = <T>(path: string, body: unknown) =>
 export const api = {
   health: () => request<Health>("/api/health"),
   themes: () => request<Theme[]>("/api/themes"),
+  models: () => request<ModelOption[]>("/api/models"),
   projects: () => request<ProjectSummary[]>("/api/projects"),
   project: (id: string) => request<ProjectView>(`/api/projects/${id}`),
   sceneCode: (id: string, sceneId: string) => request<string>(`/api/projects/${id}/scenes/${sceneId}/code`),
-  create: (body: { request: string; audience: string; budget_usd: number; theme_id: string }) =>
+  create: (body: { request: string; audience: string; budget_usd: number; theme_id: string; model: string | null }) =>
     post<ProjectView>("/api/projects", body),
   saveStoryboard: (id: string, board: Storyboard) =>
     request<ProjectView>(`/api/projects/${id}/storyboard`, { method: "PUT", body: JSON.stringify(board) }),
@@ -42,6 +43,6 @@ export const api = {
     post<ProjectView>(`/api/projects/${id}/generate`, { final_quality }),
   revise: (id: string, sceneId: string, feedback: string, final_quality: Quality) =>
     post<ProjectView>(`/api/projects/${id}/scenes/${sceneId}/revise`, { feedback, final_quality }),
-  resume: (id: string, budget_usd: number | null, final_quality: Quality) =>
-    post<ProjectView>(`/api/projects/${id}/resume`, { budget_usd, final_quality }),
+  resume: (id: string, budget_usd: number | null, final_quality: Quality, model: string | null = null) =>
+    post<ProjectView>(`/api/projects/${id}/resume`, { budget_usd, final_quality, model }),
 };

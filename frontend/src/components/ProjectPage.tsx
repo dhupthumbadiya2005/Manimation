@@ -32,6 +32,13 @@ export default function ProjectPage({ id }: { id: string }) {
   useEffect(refresh, [refresh]);
   const { lines, connected } = useProjectEvents(id, refresh);
 
+  // Without the live feed nothing tells the page that a job moved on, so poll instead.
+  useEffect(() => {
+    if (connected) return;
+    const timer = window.setInterval(refresh, 3000);
+    return () => window.clearInterval(timer);
+  }, [connected, refresh]);
+
   // Wrap actions: show errors, adopt the returned view.
   const act = (fn: () => Promise<ProjectView>) => () => {
     setError(null);
@@ -62,7 +69,7 @@ export default function ProjectPage({ id }: { id: string }) {
           <h1>{board?.title ?? view.request}</h1>
           {board?.summary && <p className="lede">{board.summary}</p>}
           <p className="muted small">
-            Prompt: “{view.request}” · audience: {view.audience} · theme: {view.theme_id}
+            Prompt: “{view.request}” · audience: {view.audience} · theme: {view.theme_id} · model: {view.model}
           </p>
         </div>
         <div className="head-side">
@@ -79,7 +86,7 @@ export default function ProjectPage({ id }: { id: string }) {
       </section>
 
       {error && <div className="banner error">{error}</div>}
-      <StatusBanner view={view} onResume={(budget) => act(() => api.resume(id, budget, quality))()} />
+      <StatusBanner view={view} onResume={(budget, model) => act(() => api.resume(id, budget, quality, model))()} />
 
       {view.phase === "planning" && (
         <section className="panel center">

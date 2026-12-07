@@ -46,6 +46,8 @@ class ProjectState:
     final_video: str | None = None
     budget_usd: float | None = None   # fixed at creation; changed only by an explicit --budget
     theme_id: str = "3b1b"
+    # app.llm.models id; None = the server default (older projects, CLI without --model)
+    model: str | None = None
     # created | planning | awaiting_approval | generating | done | stopped | failed
     phase: str = "created"
     error: dict | None = None         # {"code": ..., "message": ...} when stopped/failed
@@ -72,7 +74,7 @@ class Project:
 
     @classmethod
     def create(cls, data_dir: Path, request: str, audience: str, max_scenes: int,
-               theme_id: str = "3b1b") -> "Project":
+               theme_id: str = "3b1b", model: str | None = None) -> "Project":
         slug = "-".join(re.findall(r"[a-z0-9]+", request.lower())[:6]) or "video"
         root = data_dir / "projects" / f"{time.strftime('%Y%m%d-%H%M%S')}-{slug}"
         suffix = 2
@@ -82,7 +84,8 @@ class Project:
         project = cls(root)
         project.scenes_dir.mkdir(parents=True)
         project.renders_dir.mkdir()
-        project.state = ProjectState(request, audience, max_scenes, time.time(), theme_id=theme_id)
+        project.state = ProjectState(request, audience, max_scenes, time.time(), theme_id=theme_id,
+                                     model=model)
         project.save()
         return project
 

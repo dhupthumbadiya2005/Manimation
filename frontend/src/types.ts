@@ -62,6 +62,7 @@ export interface ProjectView {
   request: string;
   audience: string;
   theme_id: string;
+  model: string;
   phase: Phase;
   error: { code: string; message: string } | null;
   busy: boolean;
@@ -101,6 +102,7 @@ export interface Health {
   demo_mode: boolean;
   api_key_configured: boolean;
   profile: string;
+  default_model: string;
   tts: string;
   tts_voice: string | null;
 }
@@ -109,3 +111,16 @@ export type PipelineEvent =
   | { type: "log"; line: string; ts: number }
   | { type: "state"; phase: Phase; job: string | null; ts: number }
   | { type: "ping" };
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  provider: "anthropic" | "azure";
+  note: string;
+  input_usd: number;
+  output_usd: number;
+  cached_usd: number;
+  available: boolean;
+  unavailable_reason: string | null;
+  default: boolean;
+}

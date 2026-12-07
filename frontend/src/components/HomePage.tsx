@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
-import type { ProjectSummary, Theme } from "../types";
+import type { ModelOption, ProjectSummary, Theme } from "../types";
 import { PhaseBadge } from "./bits";
+import ModelPicker from "./ModelPicker";
 import ThemePicker from "./ThemePicker";
 
 const EXAMPLES = [
@@ -27,12 +28,18 @@ export default function HomePage() {
   const [audience, setAudience] = useState(AUDIENCES[0]);
   const [budget, setBudget] = useState(0.75);
   const [themeId, setThemeId] = useState("3b1b");
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [model, setModel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.themes().then(setThemes, () => {});
     api.projects().then(setProjects, () => {});
+    api.models().then((list) => {
+      setModels(list);
+      setModel(list.find((m) => m.default)?.id ?? null);
+    }, () => {});
   }, []);
 
   async function submit(e: FormEvent) {
@@ -40,7 +47,7 @@ export default function HomePage() {
     setBusy(true);
     setError(null);
     try {
-      const view = await api.create({ request: prompt.trim(), audience, budget_usd: budget, theme_id: themeId });
+      const view = await api.create({ request: prompt.trim(), audience, budget_usd: budget, theme_id: themeId, model });
       location.hash = `#/p/${view.id}`;
     } catch (err) {
       setError((err as Error).message);
@@ -88,6 +95,13 @@ export default function HomePage() {
               <input type="number" min={0.05} max={20} step={0.05} value={budget} onChange={(e) => setBudget(Number(e.target.value))} />
             </label>
           </div>
+
+          {models.length > 0 && (
+            <div className="field">
+              <span>Model</span>
+              <ModelPicker models={models} value={model ?? ""} onChange={setModel} />
+            </div>
+          )}
 
           <div className="field">
             <span>Color theme</span>

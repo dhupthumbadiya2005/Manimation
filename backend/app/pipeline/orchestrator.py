@@ -25,7 +25,8 @@ from pathlib import Path
 from app import config
 from app.llm.budget import Budget
 from app.llm.client import LLM
-from app.llm.errors import LLMRefusalError
+from app.llm import models
+from app.llm.errors import LLMConfigError, LLMRefusalError
 from app.schemas.storyboard import Storyboard, scene_class_name
 
 from . import assembler, coder, director, fixer, knowledge, layout_solver, narration, sync_metrics
@@ -43,7 +44,18 @@ def make_llm(project: Project, log: Log):
     if config.settings.demo_mode:
         from app.llm.demo import DemoLLM
         return DemoLLM(budget, log)
-    return LLM(budget, log)
+    stored = project.state.model
+    model_id = models.resolve(stored) or models.default_model()
+    option = models.BY_ID.get(model_id)
+    if option is None:
+        raise LLMConfigError(f"Unknown model {model_id!r}; pick one of: {', '.join(models.BY_ID)}")
+    if option.provider == models.AZURE:
+        from app.llm.azure import AzureLLM
+        return AzureLLM(budget, log)
+    if reason := models.unavailable_reason(option):
+        raise LLMConfigError(f"{option.label} is not configured: {reason}.")
+    # projects made with the old "claude-quality" id keep the quality profile
+    return LLM(budget, log, profile="quality" if stored == "claude-quality" else None)
 
 
 def _with_hints(report: str) -> str:
@@ -260,7 +272,8 @@ def _assemble(project: Project, board: Storyboard, final_quality: str, log: Log)
 def open_project(*, request: str | None = None, resume: Path | None = None,
                  audience: str = "curious high-school and university students",
                  budget_usd: float | None = None, theme_id: str = "3b1b",
-                 max_scenes: int | None = None, log: Log = print) -> Project:
+                 max_scenes: int | None = None, model: str | None = None,
+                 log: Log = print) -> Project:
     """``budget_usd`` sets the project's cap (new project) or raises/lowers it (resume)."""
     if resume:
         project = Project.load(resume)
@@ -268,10 +281,14 @@ def open_project(*, request: str | None = None, resume: Path | None = None,
     else:
         assert request, "request is required for a new project"
         project = Project.create(config.settings.data_dir, request, audience,
-                                 max_scenes or config.settings.max_scenes, theme_id)
+                                 max_scenes or config.settings.max_scenes, theme_id,
+                                 model or models.default_model())
         log(f"Project: {project.root}")
     if budget_usd is not None or project.state.budget_usd is None:
         project.state.budget_usd = budget_usd if budget_usd is not None else config.settings.budget_usd
+        project.save()
+    if resume and model and model != project.state.model:
+        project.state.model = model   # e.g. switch provider after one ran out of credits
         project.save()
     return project
 

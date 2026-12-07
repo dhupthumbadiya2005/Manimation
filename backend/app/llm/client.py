@@ -28,8 +28,9 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 class LLM:
     def __init__(self, budget: Budget, log: Callable[[str], None] = print,
-                 client: anthropic.Anthropic | None = None):
+                 client: anthropic.Anthropic | None = None, profile: str | None = None):
         self.budget = budget
+        self.profile = profile or config.settings.profile
         self.log = log
         if client is None:
             headers = {"anthropic-workspace-id": config.settings.workspace_id} if config.settings.workspace_id else None
@@ -41,7 +42,7 @@ class LLM:
         return [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
 
     def _params(self, agent: str, system: str) -> dict[str, Any]:
-        cfg = config.settings.agent(agent)
+        cfg = config.PROFILES[self.profile][agent]
         return {
             "model": cfg.model,
             "max_tokens": cfg.max_tokens,
@@ -71,7 +72,7 @@ class LLM:
     def structured(self, agent: str, system: str, user: str, output_format: type[T]) -> T:
         """One call whose reply is validated into ``output_format``."""
         params = self._params(agent, system)
-        cfg = config.settings.agent(agent)
+        cfg = config.PROFILES[self.profile][agent]
         response = self._run(agent, lambda: self.client.beta.messages.parse(
             **params,
             output_config={"effort": cfg.effort},
@@ -86,7 +87,7 @@ class LLM:
                 tools: list[dict[str, Any]] | None = None):
         """Plain (optionally tool-using) call; the caller owns the loop."""
         params = self._params(agent, system)
-        cfg = config.settings.agent(agent)
+        cfg = config.PROFILES[self.profile][agent]
         extra = {"tools": tools} if tools else {}
         return self._run(agent, lambda: self.client.beta.messages.create(
             **params, **extra,

@@ -189,3 +189,20 @@ textarea:focus, input:focus, select:focus { outline: 2px solid color-mix(in srgb
   .scenes { grid-template-columns: 1fr; }
   h1 { font-size: 1.5rem; }
 }
+
+/* Model picker */
+.model-groups { display: flex; flex-direction: column; gap: 14px; }
+.model-group-head { margin-bottom: 8px; font-size: 0.9rem; }
+.model-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.model-card {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 12px;
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius);
+  cursor: pointer; font: inherit;
+}
+.model-card:hover:not(:disabled) { border-color: color-mix(in srgb, var(--blue) 50%, var(--line)); }
+.model-card.selected { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.model-card:disabled { opacity: 0.45; cursor: not-allowed; }
+.model-name { font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.model-price { color: var(--muted); font-size: 0.8rem; font-family: var(--mono); }
+.model-note { color: var(--muted); font-size: 0.78rem; }
+.model-setup { margin-top: 4px; font-size: 0.8rem; color: var(--gold); }

@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from fastapi.responses import PlainTextResponse
 
 from app import config
+from app.llm import models
 from app.llm.budget import Budget
 from app.pipeline import director, orchestrator
 from app.pipeline.project import Project
@@ -77,7 +78,7 @@ def _view(project: Project, runner: JobRunner) -> ProjectView:
         ))
     return ProjectView(
         id=project.id, request=state.request, audience=state.audience, theme_id=state.theme_id,
-        phase=phase, error=error, busy=busy, created=state.created,
+        model=models.resolve(state.model) or models.default_model(), phase=phase, error=error, busy=busy, created=state.created,
         budget=BudgetView(limit_usd=budget.limit_usd, spent_usd=summary["spent_usd"],
                           calls=summary["calls"], by_agent=summary["by_agent"]),
         storyboard=board, scenes=scenes, final_url=media_url(state.final_video),
@@ -96,9 +97,26 @@ def _submit(runner: JobRunner, project: Project, name: str, running: str, done: 
 @router.get("/health")
 def health():
     return {"ok": True, "demo_mode": config.settings.demo_mode,
-            "api_key_configured": bool(os.environ.get("ANTHROPIC_API_KEY")),
-            "profile": config.settings.profile, "tts": config.settings.tts,
+            # whether the default model can be called (Claude key, or Azure endpoint + key)
+            "api_key_configured": models.unavailable_reason(models.BY_ID[models.default_model()]) is None,
+            "profile": config.settings.profile, "default_model": models.default_model(),
+            "tts": config.settings.tts,
             "tts_voice": config.settings.tts_voice if config.settings.tts == "deepgram" else None}
+
+
+@router.get("/models")
+def list_models():
+    return models.catalog()
+
+
+def _check_model(model_id: str | None) -> None:
+    if model_id is None or config.settings.demo_mode:
+        return
+    option = models.BY_ID.get(model_id)
+    if option is None:
+        raise HTTPException(422, f"unknown model {model_id!r}")
+    if reason := models.unavailable_reason(option):
+        raise HTTPException(422, f"{option.label} is not available: {reason}")
 
 
 @router.get("/themes")
@@ -147,9 +165,10 @@ def usage(project_id: str):
 def create_project(body: CreateProject, request: Request):
     if body.theme_id not in PRESETS:
         raise HTTPException(422, f"unknown theme {body.theme_id!r}")
+    _check_model(body.model)
     project = orchestrator.open_project(request=body.request, audience=body.audience,
                                         budget_usd=body.budget_usd, theme_id=body.theme_id,
-                                        max_scenes=body.max_scenes, log=lambda *_: None)
+                                        max_scenes=body.max_scenes, model=body.model, log=lambda *_: None)
     runner = _runner(request)
     _submit(runner, project, "plan", "planning", "awaiting_approval",
             lambda p, log: orchestrator.plan(p, log))
@@ -197,9 +216,12 @@ def revise(project_id: str, scene_id: str, body: ReviseRequest, request: Request
 @router.post("/projects/{project_id}/resume", response_model=ProjectView)
 def resume(project_id: str, body: ResumeRequest, request: Request):
     project = _load(project_id)
+    _check_model(body.model)
     if body.budget_usd is not None:
         project.state.budget_usd = body.budget_usd
-        project.save()
+    if body.model is not None:
+        project.state.model = body.model
+    project.save()
     runner = _runner(request)
     if project.load_storyboard() is None:
         _submit(runner, project, "plan", "planning", "awaiting_approval",
